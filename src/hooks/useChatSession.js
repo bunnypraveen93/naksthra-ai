@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { SYSTEM_PROMPT } from '../config/prompts';
 import { continueChatCompletion, sendChatCompletion } from '../services/chatApi';
+import { trackAnalyticsEvent } from '../services/analytics';
 import { detectLanguage, getLangDirective } from '../utils/language';
 import {
   classifyPromptComplexity,
@@ -266,6 +267,9 @@ export function useChatSession({ showErrorToast, ensurePlaybackUnlocked }) {
       ensurePlaybackUnlocked?.();
 
       const chatId = ensureRecentChatForPrompt(text);
+      if (messagesRef.current.length === 0) {
+        trackAnalyticsEvent('chat_start', { page: '/chat.html', mode: 'chat' });
+      }
       const userId = makeId('user');
       const aiMsgId = makeId('ai');
 

@@ -10,6 +10,7 @@ import { useLiveMode } from './hooks/useLiveMode';
 import { useToast } from './hooks/useToast';
 import { useVoiceDictation } from './hooks/useVoiceDictation';
 import { warmNakshatraLocation } from './services/locationService';
+import { startAnalyticsPageSession } from './services/analytics';
 import { detectLanguage } from './utils/language';
 
 export function App() {
@@ -25,6 +26,7 @@ export function App() {
 
   useEffect(() => {
     warmNakshatraLocation();
+    return startAnalyticsPageSession('/chat.html');
   }, []);
 
   const ensurePlaybackUnlockedProxy = useCallback(() => {

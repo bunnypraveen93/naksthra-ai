@@ -2,6 +2,7 @@ import { API_ENDPOINTS } from '../config/endpoints';
 import { SYSTEM_PROMPT, getFewShotExamples } from '../config/prompts';
 import { getLangDirective } from '../utils/language';
 import { cleanTeluguOutput } from '../utils/textCleaners';
+import { getClientMeta } from './analytics';
 import {
   nakshatraClientLocation,
   getClientLocationPayload,
@@ -31,6 +32,7 @@ export async function sendChatCompletion({
       city: nakshatraClientLocation.city || null,
       location: getClientLocationPayload(),
       timezone: getClientTimezone(),
+      client_meta: getClientMeta('/chat.html'),
       messages: [{ role: 'system', content: combinedSystem }, ...messages]
     })
   });
@@ -50,6 +52,7 @@ export async function continueChatCompletion({ historySlice, currentReplyText, c
       model: 'openai/gpt-oss-120b',
       mode: 'chat',
       max_tokens: 2000,
+      client_meta: getClientMeta('/chat.html'),
       messages: [
         { role: 'system', content: `${SYSTEM_PROMPT}\n\n${getLangDirective(currentLanguage)}` },
         ...historySlice,
@@ -96,6 +99,7 @@ export async function callLiveChatModel(
           }
         : null,
       timezone: getClientTimezone(),
+      client_meta: getClientMeta('/chat.html#live'),
       messages: [{ role: 'system', content: systemPrompt }, ...getFewShotExamples(turnLang, 'live'), ...historyMsgs]
     })
   });
@@ -142,6 +146,7 @@ export async function streamLiveChatModel(
           }
         : null,
       timezone: getClientTimezone(),
+      client_meta: getClientMeta('/chat.html#live'),
       messages: [{ role: 'system', content: systemPrompt }, ...getFewShotExamples(turnLang, 'live'), ...historyMsgs]
     })
   });

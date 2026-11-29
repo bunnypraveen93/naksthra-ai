@@ -2273,7 +2273,7 @@ export default {
         headers: {
           "Access-Control-Allow-Origin": "*",
           "Access-Control-Allow-Methods": "GET, POST, OPTIONS",
-          "Access-Control-Allow-Headers": "Content-Type, Authorization, API-Subscription-Key, X-API-KEY",
+          "Access-Control-Allow-Headers": "Content-Type, Authorization, API-Subscription-Key, X-API-KEY, X-Admin-Key, X-Nakshatra-Client, X-Nakshatra-Visitor, X-Nakshatra-Session",
           "Access-Control-Max-Age": "86400"
         }
       });
@@ -2324,6 +2324,72 @@ export default {
 
       if (path === "/config") {
         return jsonResponse(NAKSHATRA_CONFIG);
+      }
+
+      // 0B. LAUNCH ANALYTICS ENDPOINTS (Visitors + Chats + Admin Summary)
+      if (path === "/analytics/status" && request.method === "GET") {
+        const db = getAnalyticsDb(env);
+        const adminSecret = getCleanSecret(env, "ANALYTICS_ADMIN_KEY");
+        return jsonResponse({
+          ok: true,
+          storage_mode: db ? "d1" : "memory_fallback",
+          admin_key_configured: Boolean(adminSecret),
+          today_ist: getIstDateParts(Date.now()).dayIst
+        });
+      }
+
+      if (path === "/analytics/event" && request.method === "POST") {
+        if (isCrawlerUserAgent(request.headers.get("User-Agent") || "")) {
+          return jsonResponse({ ok: true, ignored: "bot" });
+        }
+        const rawText = await request.text().catch(() => "");
+        let payload = {};
+        try {
+          payload = rawText ? JSON.parse(rawText) : {};
+        } catch {
+          return jsonResponse({ ok: false, error: "Invalid JSON body" }, 400);
+        }
+        const eventType = normalizeAnalyticsEventType(payload.event_type || payload.event);
+        if (!eventType) {
+          return jsonResponse({ ok: false, error: "Invalid event_type" }, 400);
+        }
+        await scheduleAnalyticsEvent(request, env, ctx, {
+          eventType,
+          visitorId: payload.visitor_id || payload.vid,
+          sessionId: payload.session_id || payload.sid,
+          page: payload.page,
+          clientType: payload.client_type || "web",
+          deviceType: payload.device_type,
+          lang: payload.lang,
+          mode: payload.mode,
+          referrer: payload.referrer,
+          latencyMs: payload.latency_ms
+        });
+        return jsonResponse({ ok: true, storage_mode: getAnalyticsDb(env) ? "d1" : "memory_fallback" }, 202);
+      }
+
+      if (path === "/analytics/summary" && request.method === "GET") {
+        const adminSecret = getCleanSecret(env, "ANALYTICS_ADMIN_KEY");
+        if (!adminSecret) {
+          return jsonResponse({
+            ok: false,
+            code: "ADMIN_KEY_MISSING",
+            error: "Missing ANALYTICS_ADMIN_KEY secret in Cloudflare Worker environment.",
+            storage_mode: getAnalyticsDb(env) ? "d1" : "memory_fallback"
+          }, 503);
+        }
+
+        const authHeader = request.headers.get("Authorization") || "";
+        const bearerKey = authHeader.startsWith("Bearer ") ? authHeader.slice(7).trim() : "";
+        const providedKey = (request.headers.get("X-Admin-Key") || bearerKey || "").trim();
+        const valid = await timingSafeEqualString(providedKey, adminSecret);
+        if (!valid) {
+          return jsonResponse({ ok: false, code: "UNAUTHORIZED", error: "Invalid admin key." }, 401);
+        }
+
+        const range = normalizeAnalyticsRange(url.searchParams.get("range"));
+        const summary = await queryAnalyticsSummary(env, range);
+        return jsonResponse(summary);
       }
 
       // 1. GROQ MODELS PROXY
@@ -2487,6 +2553,19 @@ export default {
             }
           }
           if (streamRes.ok && streamRes.body) {
+            scheduleAnalyticsEvent(request, env, ctx, {
+              eventType: reqMode === "live" ? "live_turn" : "chat_message",
+              visitorId: reqData.client_meta?.vid || request.headers.get("X-Nakshatra-Visitor"),
+              sessionId: reqData.client_meta?.sid || request.headers.get("X-Nakshatra-Session"),
+              page: reqData.client_meta?.page || (reqMode === "live" ? "/chat.html#live" : "/chat.html"),
+              clientType: reqData.client_meta?.client || request.headers.get("X-Nakshatra-Client"),
+              deviceType: reqData.client_meta?.device,
+              lang: langInfo.code,
+              mode: reqMode,
+              tier: routed.tier,
+              searchUsed: searchExecuted,
+              latencyMs: Date.now() - startTime
+            });
             return new Response(streamRes.body, {
               status: 200,
               headers: {
@@ -2552,6 +2631,19 @@ export default {
 
         if (!res.ok || !data) {
           const errData = res.ok ? JSON.stringify({ error: "Upstream returned empty response" }) : await res.text();
+          scheduleAnalyticsEvent(request, env, ctx, {
+            eventType: "chat_error",
+            visitorId: reqData.client_meta?.vid || request.headers.get("X-Nakshatra-Visitor"),
+            sessionId: reqData.client_meta?.sid || request.headers.get("X-Nakshatra-Session"),
+            page: reqData.client_meta?.page || "/chat.html",
+            clientType: reqData.client_meta?.client || request.headers.get("X-Nakshatra-Client"),
+            deviceType: reqData.client_meta?.device,
+            lang: langInfo.code,
+            mode: reqMode,
+            tier: routed.tier,
+            searchUsed: searchExecuted,
+            latencyMs: Date.now() - startTime
+          });
           return new Response(errData, {
             status: res.ok ? 502 : res.status,
             headers: { "Content-Type": "application/json", "Access-Control-Allow-Origin": "*" }
@@ -2619,6 +2711,19 @@ export default {
 
         // Step I: Privacy & Metrics Logging (Section 15: log metrics only, NEVER user content)
         const latencyMs = Date.now() - startTime;
+        scheduleAnalyticsEvent(request, env, ctx, {
+          eventType: reqMode === "live" ? "live_turn" : "chat_message",
+          visitorId: reqData.client_meta?.vid || request.headers.get("X-Nakshatra-Visitor"),
+          sessionId: reqData.client_meta?.sid || request.headers.get("X-Nakshatra-Session"),
+          page: reqData.client_meta?.page || (reqMode === "live" ? "/chat.html#live" : "/chat.html"),
+          clientType: reqData.client_meta?.client || request.headers.get("X-Nakshatra-Client"),
+          deviceType: reqData.client_meta?.device,
+          lang: langInfo.code,
+          mode: reqMode,
+          tier: routed.tier,
+          searchUsed: searchExecuted,
+          latencyMs
+        });
         console.log(JSON.stringify({
           event: "completion",
           mode: reqMode,
@@ -3015,4 +3120,780 @@ function respond(res) {
       "Access-Control-Allow-Origin": "*"
     }
   });
+}
+
+// ============================================================================
+// LAUNCH ANALYTICS ENGINE (Cloudflare D1 + In-Isolate Fallback, Privacy-Safe)
+// ============================================================================
+
+const ANALYTICS_ALLOWED_EVENTS = new Set([
+  "page_view",
+  "heartbeat",
+  "chat_start",
+  "chat_message",
+  "live_start",
+  "live_turn",
+  "download_apk",
+  "chat_error"
+]);
+
+const ANALYTICS_CHAT_EVENTS = new Set(["chat_message", "live_turn"]);
+const IST_OFFSET_MS = 19800000; // UTC+05:30 (Asia/Kolkata)
+const MEMORY_ANALYTICS = {
+  events: [],
+  visitors: new Map()
+};
+let analyticsSchemaPromise = null;
+
+function getAnalyticsDb(env) {
+  if (!env || typeof env !== "object") return null;
+  return env.ANALYTICS_DB || env.DB || null;
+}
+
+function getIstDateParts(ms = Date.now()) {
+  const ist = new Date(ms + IST_OFFSET_MS);
+  const dayIst = ist.toISOString().slice(0, 10);
+  const hourIst = ist.getUTCHours();
+  const istMidnightUtcMs = Date.UTC(ist.getUTCFullYear(), ist.getUTCMonth(), ist.getUTCDate()) - IST_OFFSET_MS;
+  return { dayIst, hourIst, istMidnightUtcMs };
+}
+
+function normalizeAnalyticsEventType(raw) {
+  const clean = String(raw || "").trim().toLowerCase().slice(0, 32);
+  return ANALYTICS_ALLOWED_EVENTS.has(clean) ? clean : "";
+}
+
+function normalizeAnalyticsRange(raw) {
+  const clean = String(raw || "today").trim().toLowerCase();
+  if (clean === "24h" || clean === "7d" || clean === "30d" || clean === "all") return clean;
+  return "today";
+}
+
+function isCrawlerUserAgent(ua) {
+  const s = String(ua || "");
+  if (!s) return false;
+  return /googlebot|bingbot|yandexbot|baiduspider|duckduckbot|facebookexternalhit|facebot|whatsapp|telegrambot|slackbot|discordbot|twitterbot|linkedinbot|applebot|semrush|ahrefs|mj12bot/i.test(s);
+}
+
+function sanitizeAnalyticsId(raw) {
+  const s = String(raw || "").trim();
+  return /^[a-zA-Z0-9_-]{6,64}$/.test(s) ? s : "";
+}
+
+function normalizeAnalyticsPage(rawPage, clientType) {
+  if (clientType === "app") return "/app";
+  let p = String(rawPage || "/index.html").trim().split("?")[0].split("#")[0].slice(0, 80);
+  if (!p.startsWith("/")) p = "/" + p;
+  if (p.length > 1 && p.endsWith("/")) p = p.slice(0, -1);
+  if (p === "/" || p === "/index") return "/index.html";
+  if (p === "/chat" || p === "/about" || p === "/support" || p === "/contact" || p === "/privacy" || p === "/terms") {
+    return `${p}.html`;
+  }
+  return p || "/index.html";
+}
+
+function normalizeReferrerHost(rawRef) {
+  const s = String(rawRef || "").trim();
+  if (!s) return "direct";
+  try {
+    const parsed = new URL(s.includes("://") ? s : `https://${s}`);
+    const host = parsed.hostname.toLowerCase().replace(/^www\./, "");
+    if (!host || host.includes("localhost") || host.includes("127.0.0.1") || host.endsWith(".pages.dev")) {
+      return "direct";
+    }
+    if (host.includes("instagram.com")) return "instagram.com";
+    if (host.includes("facebook.com") || host === "fb.com") return "facebook.com";
+    if (host.includes("whatsapp") || host === "wa.me") return "whatsapp";
+    if (host === "t.co" || host.includes("twitter.com") || host === "x.com") return "x.com";
+    if (host.includes("youtube.com") || host === "youtu.be") return "youtube.com";
+    if (host.includes("google.")) return "google.com";
+    return host.slice(0, 64);
+  } catch {
+    return "direct";
+  }
+}
+
+function detectClientAndDevice(request, clientHint, deviceHint) {
+  const ua = request.headers.get("User-Agent") || "";
+  const cleanClient = String(clientHint || "").trim().toLowerCase();
+  const isAppUA = /okhttp|dalvik|nakshatra-android|cfnetwork/i.test(ua);
+  const clientType = (cleanClient === "app" || (!cleanClient && isAppUA)) ? "app" : "web";
+
+  if (clientType === "app") {
+    return { clientType: "app", deviceType: "android_app" };
+  }
+
+  const cleanDevice = String(deviceHint || "").trim().toLowerCase();
+  if (cleanDevice === "mobile" || cleanDevice === "tablet" || cleanDevice === "desktop") {
+    return { clientType, deviceType: cleanDevice };
+  }
+  if (/ipad|tablet|playbook|silk|(android(?!.*mobile))/i.test(ua)) {
+    return { clientType, deviceType: "tablet" };
+  }
+  if (/mobile|iphone|ipod|android|blackberry|iemobile|opera mini/i.test(ua)) {
+    return { clientType, deviceType: "mobile" };
+  }
+  return { clientType, deviceType: ua ? "desktop" : "unknown" };
+}
+
+async function resolveVisitorId(request, rawVisitorId, dayIst) {
+  const clean = sanitizeAnalyticsId(rawVisitorId);
+  if (clean) return clean;
+  const ip = request.headers.get("CF-Connecting-IP") || request.headers.get("X-Forwarded-For") || "0.0.0.0";
+  const ua = request.headers.get("User-Agent") || "unknown";
+  const input = new TextEncoder().encode(`nakshatra-anon-v1|${ip}|${ua}|${dayIst}`);
+  const digest = await crypto.subtle.digest("SHA-256", input);
+  const hex = Array.from(new Uint8Array(digest).slice(0, 8))
+    .map((b) => b.toString(16).padStart(2, "0"))
+    .join("");
+  return `anon_${hex}`;
+}
+
+async function timingSafeEqualString(provided, expected) {
+  if (!provided || !expected) return false;
+  const enc = new TextEncoder();
+  const [hashA, hashB] = await Promise.all([
+    crypto.subtle.digest("SHA-256", enc.encode(String(provided))),
+    crypto.subtle.digest("SHA-256", enc.encode(String(expected)))
+  ]);
+  const bytesA = new Uint8Array(hashA);
+  const bytesB = new Uint8Array(hashB);
+  let diff = 0;
+  for (let i = 0; i < bytesA.length; i++) {
+    diff |= bytesA[i] ^ bytesB[i];
+  }
+  return diff === 0;
+}
+
+async function ensureAnalyticsSchema(db) {
+  if (!db) return;
+  if (!analyticsSchemaPromise) {
+    analyticsSchemaPromise = db.batch([
+      db.prepare(`
+        CREATE TABLE IF NOT EXISTS analytics_events (
+          id INTEGER PRIMARY KEY AUTOINCREMENT,
+          created_at INTEGER NOT NULL,
+          day_ist TEXT NOT NULL,
+          hour_ist INTEGER NOT NULL,
+          event_type TEXT NOT NULL,
+          visitor_id TEXT NOT NULL,
+          session_id TEXT NOT NULL,
+          page TEXT NOT NULL,
+          client_type TEXT NOT NULL,
+          device_type TEXT NOT NULL,
+          country TEXT NOT NULL,
+          region TEXT NOT NULL,
+          city TEXT NOT NULL,
+          lang TEXT NOT NULL,
+          mode TEXT NOT NULL,
+          tier TEXT NOT NULL,
+          referrer TEXT NOT NULL,
+          search_used INTEGER NOT NULL DEFAULT 0,
+          latency_ms INTEGER NOT NULL DEFAULT 0
+        )
+      `),
+      db.prepare(`
+        CREATE TABLE IF NOT EXISTS analytics_visitors (
+          visitor_id TEXT PRIMARY KEY,
+          first_seen INTEGER NOT NULL,
+          last_seen INTEGER NOT NULL,
+          last_chat_at INTEGER NOT NULL DEFAULT 0,
+          visit_count INTEGER NOT NULL DEFAULT 0,
+          chat_count INTEGER NOT NULL DEFAULT 0,
+          last_page TEXT NOT NULL DEFAULT '',
+          client_type TEXT NOT NULL DEFAULT 'web',
+          device_type TEXT NOT NULL DEFAULT 'unknown',
+          country TEXT NOT NULL DEFAULT '',
+          city TEXT NOT NULL DEFAULT '',
+          last_lang TEXT NOT NULL DEFAULT ''
+        )
+      `),
+      db.prepare(`CREATE INDEX IF NOT EXISTS idx_analytics_events_created ON analytics_events(created_at)`),
+      db.prepare(`CREATE INDEX IF NOT EXISTS idx_analytics_events_day_type ON analytics_events(day_ist, event_type)`),
+      db.prepare(`CREATE INDEX IF NOT EXISTS idx_analytics_visitors_seen ON analytics_visitors(last_seen)`),
+      db.prepare(`CREATE INDEX IF NOT EXISTS idx_analytics_visitors_chat ON analytics_visitors(last_chat_at)`)
+    ]).catch((err) => {
+      analyticsSchemaPromise = null;
+      throw err;
+    });
+  }
+  await analyticsSchemaPromise;
+}
+
+function recordMemoryAnalytics(record) {
+  const isHeartbeat = record.eventType === "heartbeat";
+  const isPageView = record.eventType === "page_view";
+  const isChat = ANALYTICS_CHAT_EVENTS.has(record.eventType);
+
+  if (!isHeartbeat) {
+    MEMORY_ANALYTICS.events.push(record);
+    if (MEMORY_ANALYTICS.events.length > 800) {
+      MEMORY_ANALYTICS.events.splice(0, MEMORY_ANALYTICS.events.length - 800);
+    }
+  }
+
+  const existing = MEMORY_ANALYTICS.visitors.get(record.visitorId);
+  if (existing) {
+    existing.lastSeen = Math.max(existing.lastSeen, record.createdAt);
+    if (isChat) existing.lastChatAt = Math.max(existing.lastChatAt, record.createdAt);
+    if (isPageView) existing.visitCount += 1;
+    if (isChat) existing.chatCount += 1;
+    if (record.page) existing.lastPage = record.page;
+    if (record.lang) existing.lastLang = record.lang;
+    if (record.city) existing.city = record.city;
+    if (record.country) existing.country = record.country;
+  } else {
+    if (MEMORY_ANALYTICS.visitors.size >= 1000) {
+      const oldestKey = MEMORY_ANALYTICS.visitors.keys().next().value;
+      if (oldestKey) MEMORY_ANALYTICS.visitors.delete(oldestKey);
+    }
+    MEMORY_ANALYTICS.visitors.set(record.visitorId, {
+      visitorId: record.visitorId,
+      firstSeen: record.createdAt,
+      lastSeen: record.createdAt,
+      lastChatAt: isChat ? record.createdAt : 0,
+      visitCount: isPageView ? 1 : 0,
+      chatCount: isChat ? 1 : 0,
+      lastPage: record.page,
+      clientType: record.clientType,
+      deviceType: record.deviceType,
+      country: record.country,
+      city: record.city,
+      lastLang: record.lang
+    });
+  }
+}
+
+async function recordAnalyticsEvent(request, env, data) {
+  try {
+    const now = Date.now();
+    const { dayIst, hourIst } = getIstDateParts(now);
+    const cf = request.cf || {};
+    const { clientType, deviceType } = detectClientAndDevice(request, data.clientType, data.deviceType);
+    const visitorId = await resolveVisitorId(request, data.visitorId, dayIst);
+    const sessionId = sanitizeAnalyticsId(data.sessionId) || `${clientType}_${dayIst}`;
+
+    const record = {
+      createdAt: now,
+      dayIst,
+      hourIst,
+      eventType: data.eventType,
+      visitorId,
+      sessionId,
+      page: normalizeAnalyticsPage(data.page, clientType),
+      clientType,
+      deviceType,
+      country: String(cf.country || "XX").slice(0, 8),
+      region: String(cf.region || "").slice(0, 64),
+      city: String(cf.city || "").slice(0, 64),
+      lang: String(data.lang || "").trim().toLowerCase().slice(0, 12),
+      mode: String(data.mode || "").trim().toLowerCase().slice(0, 16),
+      tier: String(data.tier || "").trim().toLowerCase().slice(0, 16),
+      referrer: normalizeReferrerHost(data.referrer),
+      searchUsed: data.searchUsed ? 1 : 0,
+      latencyMs: Math.max(0, Math.min(120000, Math.round(Number(data.latencyMs) || 0)))
+    };
+
+    recordMemoryAnalytics(record);
+
+    const db = getAnalyticsDb(env);
+    if (!db) return;
+
+    await ensureAnalyticsSchema(db);
+
+    const isHeartbeat = record.eventType === "heartbeat";
+    const isPageView = record.eventType === "page_view";
+    const isChat = ANALYTICS_CHAT_EVENTS.has(record.eventType);
+
+    const statements = [];
+    if (!isHeartbeat) {
+      statements.push(
+        db.prepare(`
+          INSERT INTO analytics_events (
+            created_at, day_ist, hour_ist, event_type, visitor_id, session_id,
+            page, client_type, device_type, country, region, city, lang, mode,
+            tier, referrer, search_used, latency_ms
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        `).bind(
+          record.createdAt, record.dayIst, record.hourIst, record.eventType,
+          record.visitorId, record.sessionId, record.page, record.clientType,
+          record.deviceType, record.country, record.region, record.city,
+          record.lang, record.mode, record.tier, record.referrer,
+          record.searchUsed, record.latencyMs
+        )
+      );
+    }
+
+    statements.push(
+      db.prepare(`
+        INSERT INTO analytics_visitors (
+          visitor_id, first_seen, last_seen, last_chat_at, visit_count, chat_count,
+          last_page, client_type, device_type, country, city, last_lang
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        ON CONFLICT(visitor_id) DO UPDATE SET
+          last_seen = MAX(last_seen, excluded.last_seen),
+          last_chat_at = CASE WHEN excluded.last_chat_at > last_chat_at THEN excluded.last_chat_at ELSE last_chat_at END,
+          visit_count = visit_count + excluded.visit_count,
+          chat_count = chat_count + excluded.chat_count,
+          last_page = CASE WHEN excluded.last_page != '' THEN excluded.last_page ELSE last_page END,
+          client_type = excluded.client_type,
+          device_type = CASE WHEN excluded.device_type != 'unknown' THEN excluded.device_type ELSE device_type END,
+          country = CASE WHEN excluded.country != 'XX' THEN excluded.country ELSE country END,
+          city = CASE WHEN excluded.city != '' THEN excluded.city ELSE city END,
+          last_lang = CASE WHEN excluded.last_lang != '' THEN excluded.last_lang ELSE last_lang END
+      `).bind(
+        record.visitorId,
+        record.createdAt,
+        record.createdAt,
+        isChat ? record.createdAt : 0,
+        isPageView ? 1 : 0,
+        isChat ? 1 : 0,
+        record.page,
+        record.clientType,
+        record.deviceType,
+        record.country,
+        record.city,
+        record.lang
+      )
+    );
+
+    await db.batch(statements);
+  } catch (err) {
+    console.error("Analytics recording failed:", err?.message || err);
+  }
+}
+
+function scheduleAnalyticsEvent(request, env, ctx, data) {
+  const promise = recordAnalyticsEvent(request, env, data);
+  if (ctx && typeof ctx.waitUntil === "function") {
+    ctx.waitUntil(promise);
+    return Promise.resolve();
+  }
+  return promise;
+}
+
+function getRangeStartMs(range, now = Date.now()) {
+  const { istMidnightUtcMs } = getIstDateParts(now);
+  if (range === "today") return istMidnightUtcMs;
+  if (range === "24h") return now - 24 * 3600 * 1000;
+  if (range === "7d") return now - 7 * 24 * 3600 * 1000;
+  if (range === "30d") return now - 30 * 24 * 3600 * 1000;
+  return 0;
+}
+
+function buildHourlyBuckets(rows = []) {
+  const map = new Map();
+  for (const r of rows) {
+    map.set(Number(r.hour_ist), {
+      hour: Number(r.hour_ist),
+      label: `${String(Number(r.hour_ist)).padStart(2, "0")}:00`,
+      visits: Number(r.visits || 0),
+      chats: Number(r.chats || 0)
+    });
+  }
+  const result = [];
+  for (let h = 0; h < 24; h++) {
+    result.push(map.get(h) || {
+      hour: h,
+      label: `${String(h).padStart(2, "0")}:00`,
+      visits: 0,
+      chats: 0
+    });
+  }
+  return result;
+}
+
+async function queryAnalyticsSummary(env, range = "today") {
+  const now = Date.now();
+  const { dayIst } = getIstDateParts(now);
+  const sinceMs = getRangeStartMs(range, now);
+  const fiveMinAgo = now - 5 * 60 * 1000;
+  const fourteenDaysAgo = now - 14 * 24 * 3600 * 1000;
+  const db = getAnalyticsDb(env);
+
+  if (!db) {
+    return buildMemoryAnalyticsSummary(range, dayIst, sinceMs, fiveMinAgo, fourteenDaysAgo);
+  }
+
+  await ensureAnalyticsSchema(db);
+
+  const results = await db.batch([
+    db.prepare(`
+      SELECT
+        SUM(CASE WHEN event_type = 'page_view' THEN 1 ELSE 0 END) AS total_visits,
+        COUNT(DISTINCT CASE WHEN event_type = 'page_view' THEN visitor_id END) AS unique_visitors,
+        SUM(CASE WHEN event_type IN ('chat_message', 'live_turn') THEN 1 ELSE 0 END) AS total_chats,
+        COUNT(DISTINCT CASE WHEN event_type IN ('chat_message', 'live_turn') THEN visitor_id END) AS unique_chatters,
+        SUM(CASE WHEN event_type = 'chat_message' THEN 1 ELSE 0 END) AS text_chat_turns,
+        SUM(CASE WHEN event_type = 'live_turn' THEN 1 ELSE 0 END) AS live_voice_turns,
+        SUM(CASE WHEN event_type = 'download_apk' THEN 1 ELSE 0 END) AS apk_downloads,
+        SUM(CASE WHEN event_type IN ('chat_message', 'live_turn') AND client_type = 'web' THEN 1 ELSE 0 END) AS web_chats,
+        SUM(CASE WHEN event_type IN ('chat_message', 'live_turn') AND client_type = 'app' THEN 1 ELSE 0 END) AS app_chats,
+        SUM(CASE WHEN event_type IN ('chat_message', 'live_turn') AND search_used = 1 THEN 1 ELSE 0 END) AS search_chats,
+        SUM(CASE WHEN event_type = 'chat_error' THEN 1 ELSE 0 END) AS error_count,
+        ROUND(AVG(CASE WHEN event_type IN ('chat_message', 'live_turn') AND latency_ms > 0 THEN latency_ms END)) AS avg_latency_ms
+      FROM analytics_events
+      WHERE created_at >= ?
+    `).bind(sinceMs),
+    db.prepare(`
+      SELECT
+        SUM(visit_count) AS all_time_visits,
+        SUM(CASE WHEN visit_count > 0 THEN 1 ELSE 0 END) AS all_time_unique_visitors,
+        SUM(chat_count) AS all_time_chats,
+        SUM(CASE WHEN chat_count > 0 THEN 1 ELSE 0 END) AS all_time_unique_chatters,
+        SUM(CASE WHEN last_seen >= ? THEN 1 ELSE 0 END) AS live_visitors_5m,
+        SUM(CASE WHEN last_chat_at >= ? THEN 1 ELSE 0 END) AS live_chatters_5m
+      FROM analytics_visitors
+    `).bind(fiveMinAgo, fiveMinAgo),
+    db.prepare(`
+      SELECT
+        hour_ist,
+        SUM(CASE WHEN event_type = 'page_view' THEN 1 ELSE 0 END) AS visits,
+        SUM(CASE WHEN event_type IN ('chat_message', 'live_turn') THEN 1 ELSE 0 END) AS chats
+      FROM analytics_events
+      WHERE day_ist = ?
+      GROUP BY hour_ist
+      ORDER BY hour_ist ASC
+    `).bind(dayIst),
+    db.prepare(`
+      SELECT
+        day_ist AS day,
+        SUM(CASE WHEN event_type = 'page_view' THEN 1 ELSE 0 END) AS visits,
+        COUNT(DISTINCT CASE WHEN event_type = 'page_view' THEN visitor_id END) AS unique_visitors,
+        SUM(CASE WHEN event_type IN ('chat_message', 'live_turn') THEN 1 ELSE 0 END) AS chats,
+        COUNT(DISTINCT CASE WHEN event_type IN ('chat_message', 'live_turn') THEN visitor_id END) AS unique_chatters
+      FROM analytics_events
+      WHERE created_at >= ?
+      GROUP BY day_ist
+      ORDER BY day_ist ASC
+    `).bind(fourteenDaysAgo),
+    db.prepare(`
+      SELECT
+        page AS label,
+        SUM(CASE WHEN event_type = 'page_view' THEN 1 ELSE 0 END) AS visits,
+        COUNT(DISTINCT CASE WHEN event_type = 'page_view' THEN visitor_id END) AS unique_visitors
+      FROM analytics_events
+      WHERE created_at >= ? AND event_type = 'page_view'
+      GROUP BY page
+      ORDER BY visits DESC
+      LIMIT 10
+    `).bind(sinceMs),
+    db.prepare(`
+      SELECT
+        CASE WHEN lang != '' THEN lang ELSE 'unknown' END AS label,
+        COUNT(*) AS count
+      FROM analytics_events
+      WHERE created_at >= ? AND event_type IN ('chat_message', 'live_turn')
+      GROUP BY label
+      ORDER BY count DESC
+      LIMIT 12
+    `).bind(sinceMs),
+    db.prepare(`
+      SELECT
+        CASE
+          WHEN city != '' AND country != '' AND country != 'XX' THEN city || ', ' || country
+          WHEN country != '' AND country != 'XX' THEN country
+          ELSE 'Unknown'
+        END AS label,
+        SUM(CASE WHEN event_type = 'page_view' THEN 1 ELSE 0 END) AS visits,
+        SUM(CASE WHEN event_type IN ('chat_message', 'live_turn') THEN 1 ELSE 0 END) AS chats
+      FROM analytics_events
+      WHERE created_at >= ?
+      GROUP BY label
+      ORDER BY (visits + chats) DESC
+      LIMIT 12
+    `).bind(sinceMs),
+    db.prepare(`
+      SELECT
+        device_type AS label,
+        SUM(CASE WHEN event_type = 'page_view' THEN 1 ELSE 0 END) AS visits,
+        SUM(CASE WHEN event_type IN ('chat_message', 'live_turn') THEN 1 ELSE 0 END) AS chats
+      FROM analytics_events
+      WHERE created_at >= ?
+      GROUP BY device_type
+      ORDER BY (visits + chats) DESC
+      LIMIT 8
+    `).bind(sinceMs),
+    db.prepare(`
+      SELECT
+        referrer AS label,
+        COUNT(*) AS count
+      FROM analytics_events
+      WHERE created_at >= ? AND event_type = 'page_view'
+      GROUP BY referrer
+      ORDER BY count DESC
+      LIMIT 10
+    `).bind(sinceMs),
+    db.prepare(`
+      SELECT
+        created_at, event_type, page, client_type, device_type,
+        country, city, lang, mode, tier, search_used, latency_ms
+      FROM analytics_events
+      WHERE event_type != 'heartbeat'
+      ORDER BY created_at DESC
+      LIMIT 30
+    `)
+  ]);
+
+  const ov = results[0]?.results?.[0] || {};
+  const tot = results[1]?.results?.[0] || {};
+  const uniqueVisitors = Number(ov.unique_visitors || 0);
+  const uniqueChatters = Number(ov.unique_chatters || 0);
+
+  return {
+    ok: true,
+    storage_mode: "d1",
+    generated_at: new Date(now).toISOString(),
+    range,
+    today_ist: dayIst,
+    overview: {
+      live_visitors_5m: Number(tot.live_visitors_5m || 0),
+      live_chatters_5m: Number(tot.live_chatters_5m || 0),
+      total_visits: Number(ov.total_visits || 0),
+      unique_visitors: uniqueVisitors,
+      total_chats: Number(ov.total_chats || 0),
+      unique_chatters: uniqueChatters,
+      chat_conversion_pct: uniqueVisitors > 0 ? Math.round((uniqueChatters / uniqueVisitors) * 1000) / 10 : 0,
+      text_chat_turns: Number(ov.text_chat_turns || 0),
+      live_voice_turns: Number(ov.live_voice_turns || 0),
+      apk_downloads: Number(ov.apk_downloads || 0),
+      web_chats: Number(ov.web_chats || 0),
+      app_chats: Number(ov.app_chats || 0),
+      search_chats: Number(ov.search_chats || 0),
+      error_count: Number(ov.error_count || 0),
+      avg_latency_ms: Number(ov.avg_latency_ms || 0),
+      all_time_visits: Number(tot.all_time_visits || 0),
+      all_time_unique_visitors: Number(tot.all_time_unique_visitors || 0),
+      all_time_chats: Number(tot.all_time_chats || 0),
+      all_time_unique_chatters: Number(tot.all_time_unique_chatters || 0)
+    },
+    hourly: buildHourlyBuckets(results[2]?.results || []),
+    daily: (results[3]?.results || []).map((r) => ({
+      day: r.day,
+      visits: Number(r.visits || 0),
+      unique_visitors: Number(r.unique_visitors || 0),
+      chats: Number(r.chats || 0),
+      unique_chatters: Number(r.unique_chatters || 0)
+    })),
+    by_page: (results[4]?.results || []).map((r) => ({
+      label: r.label,
+      visits: Number(r.visits || 0),
+      unique_visitors: Number(r.unique_visitors || 0)
+    })),
+    by_language: (results[5]?.results || []).map((r) => ({
+      label: r.label,
+      count: Number(r.count || 0)
+    })),
+    by_location: (results[6]?.results || []).map((r) => ({
+      label: r.label,
+      visits: Number(r.visits || 0),
+      chats: Number(r.chats || 0)
+    })),
+    by_device: (results[7]?.results || []).map((r) => ({
+      label: r.label,
+      visits: Number(r.visits || 0),
+      chats: Number(r.chats || 0)
+    })),
+    by_referrer: (results[8]?.results || []).map((r) => ({
+      label: r.label,
+      count: Number(r.count || 0)
+    })),
+    recent_activity: (results[9]?.results || []).map((r) => ({
+      created_at: Number(r.created_at),
+      event_type: r.event_type,
+      page: r.page,
+      client_type: r.client_type,
+      device_type: r.device_type,
+      country: r.country,
+      city: r.city,
+      lang: r.lang,
+      mode: r.mode,
+      tier: r.tier,
+      search_used: Boolean(r.search_used),
+      latency_ms: Number(r.latency_ms || 0)
+    }))
+  };
+}
+
+function buildMemoryAnalyticsSummary(range, dayIst, sinceMs, fiveMinAgo, fourteenDaysAgo) {
+  const now = Date.now();
+  const inRange = MEMORY_ANALYTICS.events.filter((e) => e.createdAt >= sinceMs);
+  const visitVisitors = new Set();
+  const chatVisitors = new Set();
+  let totalVisits = 0;
+  let totalChats = 0;
+  let textChatTurns = 0;
+  let liveVoiceTurns = 0;
+  let apkDownloads = 0;
+  let webChats = 0;
+  let appChats = 0;
+  let searchChats = 0;
+  let errorCount = 0;
+  let latencySum = 0;
+  let latencyCount = 0;
+
+  const pageMap = new Map();
+  const langMap = new Map();
+  const locMap = new Map();
+  const devMap = new Map();
+  const refMap = new Map();
+
+  for (const e of inRange) {
+    const isVisit = e.eventType === "page_view";
+    const isChat = ANALYTICS_CHAT_EVENTS.has(e.eventType);
+    if (isVisit) {
+      totalVisits += 1;
+      visitVisitors.add(e.visitorId);
+      const pEntry = pageMap.get(e.page) || { label: e.page, visits: 0, visitors: new Set() };
+      pEntry.visits += 1;
+      pEntry.visitors.add(e.visitorId);
+      pageMap.set(e.page, pEntry);
+      refMap.set(e.referrer, (refMap.get(e.referrer) || 0) + 1);
+    }
+    if (isChat) {
+      totalChats += 1;
+      chatVisitors.add(e.visitorId);
+      if (e.eventType === "live_turn") liveVoiceTurns += 1;
+      else textChatTurns += 1;
+      if (e.clientType === "app") appChats += 1;
+      else webChats += 1;
+      if (e.searchUsed) searchChats += 1;
+      if (e.latencyMs > 0) {
+        latencySum += e.latencyMs;
+        latencyCount += 1;
+      }
+      const langKey = e.lang || "unknown";
+      langMap.set(langKey, (langMap.get(langKey) || 0) + 1);
+    }
+    if (e.eventType === "download_apk") apkDownloads += 1;
+    if (e.eventType === "chat_error") errorCount += 1;
+
+    const locLabel = (e.city && e.country && e.country !== "XX")
+      ? `${e.city}, ${e.country}`
+      : (e.country && e.country !== "XX" ? e.country : "Unknown");
+    const lEntry = locMap.get(locLabel) || { label: locLabel, visits: 0, chats: 0 };
+    if (isVisit) lEntry.visits += 1;
+    if (isChat) lEntry.chats += 1;
+    locMap.set(locLabel, lEntry);
+
+    const dEntry = devMap.get(e.deviceType) || { label: e.deviceType, visits: 0, chats: 0 };
+    if (isVisit) dEntry.visits += 1;
+    if (isChat) dEntry.chats += 1;
+    devMap.set(e.deviceType, dEntry);
+  }
+
+  let allTimeVisits = 0;
+  let allTimeUniqueVisitors = 0;
+  let allTimeChats = 0;
+  let allTimeUniqueChatters = 0;
+  let liveVisitors5m = 0;
+  let liveChatters5m = 0;
+
+  for (const v of MEMORY_ANALYTICS.visitors.values()) {
+    allTimeVisits += v.visitCount;
+    if (v.visitCount > 0) allTimeUniqueVisitors += 1;
+    allTimeChats += v.chatCount;
+    if (v.chatCount > 0) allTimeUniqueChatters += 1;
+    if (v.lastSeen >= fiveMinAgo) liveVisitors5m += 1;
+    if (v.lastChatAt >= fiveMinAgo) liveChatters5m += 1;
+  }
+
+  const hourlyAgg = new Map();
+  const dailyAgg = new Map();
+  for (const e of MEMORY_ANALYTICS.events) {
+    const isVisit = e.eventType === "page_view";
+    const isChat = ANALYTICS_CHAT_EVENTS.has(e.eventType);
+    if (e.dayIst === dayIst) {
+      const h = hourlyAgg.get(e.hourIst) || { hour_ist: e.hourIst, visits: 0, chats: 0 };
+      if (isVisit) h.visits += 1;
+      if (isChat) h.chats += 1;
+      hourlyAgg.set(e.hourIst, h);
+    }
+    if (e.createdAt >= fourteenDaysAgo) {
+      const d = dailyAgg.get(e.dayIst) || { day: e.dayIst, visits: 0, vv: new Set(), chats: 0, cv: new Set() };
+      if (isVisit) {
+        d.visits += 1;
+        d.vv.add(e.visitorId);
+      }
+      if (isChat) {
+        d.chats += 1;
+        d.cv.add(e.visitorId);
+      }
+      dailyAgg.set(e.dayIst, d);
+    }
+  }
+
+  return {
+    ok: true,
+    storage_mode: "memory_fallback",
+    generated_at: new Date(now).toISOString(),
+    range,
+    today_ist: dayIst,
+    overview: {
+      live_visitors_5m: liveVisitors5m,
+      live_chatters_5m: liveChatters5m,
+      total_visits: totalVisits,
+      unique_visitors: visitVisitors.size,
+      total_chats: totalChats,
+      unique_chatters: chatVisitors.size,
+      chat_conversion_pct: visitVisitors.size > 0 ? Math.round((chatVisitors.size / visitVisitors.size) * 1000) / 10 : 0,
+      text_chat_turns: textChatTurns,
+      live_voice_turns: liveVoiceTurns,
+      apk_downloads: apkDownloads,
+      web_chats: webChats,
+      app_chats: appChats,
+      search_chats: searchChats,
+      error_count: errorCount,
+      avg_latency_ms: latencyCount > 0 ? Math.round(latencySum / latencyCount) : 0,
+      all_time_visits: allTimeVisits,
+      all_time_unique_visitors: allTimeUniqueVisitors,
+      all_time_chats: allTimeChats,
+      all_time_unique_chatters: allTimeUniqueChatters
+    },
+    hourly: buildHourlyBuckets(Array.from(hourlyAgg.values())),
+    daily: Array.from(dailyAgg.values())
+      .sort((a, b) => a.day.localeCompare(b.day))
+      .map((d) => ({
+        day: d.day,
+        visits: d.visits,
+        unique_visitors: d.vv.size,
+        chats: d.chats,
+        unique_chatters: d.cv.size
+      })),
+    by_page: Array.from(pageMap.values())
+      .sort((a, b) => b.visits - a.visits)
+      .slice(0, 10)
+      .map((p) => ({ label: p.label, visits: p.visits, unique_visitors: p.visitors.size })),
+    by_language: Array.from(langMap.entries())
+      .sort((a, b) => b[1] - a[1])
+      .slice(0, 12)
+      .map(([label, count]) => ({ label, count })),
+    by_location: Array.from(locMap.values())
+      .sort((a, b) => (b.visits + b.chats) - (a.visits + a.chats))
+      .slice(0, 12),
+    by_device: Array.from(devMap.values())
+      .sort((a, b) => (b.visits + b.chats) - (a.visits + a.chats))
+      .slice(0, 8),
+    by_referrer: Array.from(refMap.entries())
+      .sort((a, b) => b[1] - a[1])
+      .slice(0, 10)
+      .map(([label, count]) => ({ label, count })),
+    recent_activity: MEMORY_ANALYTICS.events
+      .slice(-30)
+      .reverse()
+      .map((r) => ({
+        created_at: r.createdAt,
+        event_type: r.eventType,
+        page: r.page,
+        client_type: r.clientType,
+        device_type: r.deviceType,
+        country: r.country,
+        city: r.city,
+        lang: r.lang,
+        mode: r.mode,
+        tier: r.tier,
+        search_used: Boolean(r.searchUsed),
+        latency_ms: r.latencyMs
+      }))
+  };
 }

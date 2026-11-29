@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { API_ENDPOINTS } from '../config/endpoints';
 import { LANG_NAME_MAP, TELUGU_LIVE_STATUS_TEXT, buildLiveSystemPrompt } from '../config/prompts';
 import { callLiveChatModel, streamLiveChatModel } from '../services/chatApi';
+import { trackAnalyticsEvent } from '../services/analytics';
 import { warmNakshatraLocation } from '../services/locationService';
 import { fetchSTTWithMeta, fetchTtsChunkAudio } from '../services/speechApi';
 import { encodePCMToWav16k } from '../utils/audioWav';
@@ -1144,6 +1145,7 @@ export function useLiveMode({
     ensurePlaybackUnlocked();
     fetch(API_ENDPOINTS.HEALTH).catch(() => {});
     warmNakshatraLocation().catch(() => {});
+    trackAnalyticsEvent('live_start', { page: '/chat.html#live', mode: 'live' });
     isLiveActiveRef.current = true;
     isAITalkingRef.current = false;
     isProcessingTurnRef.current = false;

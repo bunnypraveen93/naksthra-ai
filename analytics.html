@@ -1,0 +1,1120 @@
+<!DOCTYPE html>
+<html lang="en">
+
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+  <meta name="robots" content="noindex, nofollow">
+  <title>Nakshatra AI — Launch Analytics Dashboard</title>
+  <link rel="icon" type="image/png" href="images/ic_launcher.png">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Plus+Jakarta+Sans:wght@500;600;700;800&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
+  <style>
+    :root {
+      --bg: #03050d;
+      --surface: rgba(17, 20, 36, 0.78);
+      --surface-solid: #0f1221;
+      --border: rgba(255, 255, 255, 0.08);
+      --border-strong: rgba(99, 102, 241, 0.32);
+      --text: #f3f4f8;
+      --muted: #94a3b8;
+      --cyan: #38bdf8;
+      --indigo: #6366f1;
+      --violet: #a855f7;
+      --green: #34d399;
+      --amber: #fbbf24;
+      --red: #f87171;
+      --gradient: linear-gradient(135deg, #38bdf8 0%, #6366f1 50%, #a855f7 100%);
+    }
+
+    * {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+    }
+
+    body {
+      min-height: 100vh;
+      font-family: 'Plus Jakarta Sans', 'Inter', -apple-system, BlinkMacSystemFont, sans-serif;
+      color: var(--text);
+      background:
+        radial-gradient(ellipse 90% 55% at 50% -10%, rgba(56, 189, 248, 0.16) 0%, rgba(99, 102, 241, 0.12) 38%, transparent 72%),
+        radial-gradient(circle at 85% 90%, rgba(168, 85, 247, 0.12) 0%, transparent 55%),
+        #020309;
+      -webkit-font-smoothing: antialiased;
+      padding-bottom: 48px;
+    }
+
+    .container {
+      max-width: 1240px;
+      margin: 0 auto;
+      padding: 20px clamp(14px, 3vw, 28px);
+    }
+
+    /* Top Header */
+    .topbar {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 14px;
+      padding: 14px 18px;
+      background: var(--surface);
+      backdrop-filter: blur(18px);
+      border: 1px solid var(--border);
+      border-radius: 18px;
+      margin-bottom: 18px;
+    }
+
+    .brand {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+    }
+
+    .brand img {
+      width: 38px;
+      height: 38px;
+      border-radius: 11px;
+      box-shadow: 0 4px 18px rgba(99, 102, 241, 0.35);
+    }
+
+    .brand-title {
+      font-size: 1.05rem;
+      font-weight: 700;
+      letter-spacing: 0.04em;
+    }
+
+    .brand-title .ai {
+      background: var(--gradient);
+      -webkit-background-clip: text;
+      -webkit-text-fill-color: transparent;
+      font-style: italic;
+    }
+
+    .brand-sub {
+      font-size: 0.78rem;
+      color: var(--muted);
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      margin-top: 2px;
+    }
+
+    .status-pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      padding: 3px 10px;
+      border-radius: 999px;
+      font-size: 0.73rem;
+      font-weight: 600;
+      border: 1px solid var(--border);
+      background: rgba(255, 255, 255, 0.04);
+      color: var(--muted);
+    }
+
+    .status-pill.ok {
+      border-color: rgba(52, 211, 153, 0.35);
+      background: rgba(52, 211, 153, 0.12);
+      color: var(--green);
+    }
+
+    .status-pill.warn {
+      border-color: rgba(251, 191, 36, 0.38);
+      background: rgba(251, 191, 36, 0.12);
+      color: var(--amber);
+    }
+
+    .dot {
+      width: 7px;
+      height: 7px;
+      border-radius: 50%;
+      background: currentColor;
+    }
+
+    .dot.pulse {
+      animation: pulseDot 1.6s ease-in-out infinite;
+    }
+
+    @keyframes pulseDot {
+      0%, 100% { opacity: 1; transform: scale(1); }
+      50% { opacity: 0.45; transform: scale(1.35); }
+    }
+
+    .controls {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 8px;
+    }
+
+    .seg {
+      display: inline-flex;
+      background: rgba(255, 255, 255, 0.04);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 3px;
+      gap: 2px;
+    }
+
+    .seg button, .btn {
+      border: none;
+      background: transparent;
+      color: var(--muted);
+      font-family: inherit;
+      font-size: 0.8rem;
+      font-weight: 600;
+      padding: 7px 12px;
+      border-radius: 9px;
+      cursor: pointer;
+      transition: all 0.2s ease;
+    }
+
+    .seg button.active {
+      background: var(--gradient);
+      color: #fff;
+      box-shadow: 0 4px 14px rgba(99, 102, 241, 0.35);
+    }
+
+    .btn {
+      background: rgba(255, 255, 255, 0.05);
+      border: 1px solid var(--border);
+      color: var(--text);
+      border-radius: 10px;
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+    }
+
+    .btn:hover {
+      border-color: var(--border-strong);
+      background: rgba(99, 102, 241, 0.14);
+    }
+
+    .btn.primary {
+      background: var(--gradient);
+      border: none;
+      color: #fff;
+      box-shadow: 0 6px 20px rgba(99, 102, 241, 0.35);
+    }
+
+    .btn.active-toggle {
+      border-color: rgba(52, 211, 153, 0.45);
+      color: var(--green);
+      background: rgba(52, 211, 153, 0.1);
+    }
+
+    /* Alert Banner */
+    .banner {
+      display: none;
+      padding: 12px 16px;
+      border-radius: 14px;
+      margin-bottom: 16px;
+      font-size: 0.86rem;
+      line-height: 1.5;
+      border: 1px solid rgba(251, 191, 36, 0.35);
+      background: rgba(251, 191, 36, 0.1);
+      color: #fde68a;
+    }
+
+    .banner.show {
+      display: block;
+    }
+
+    .banner code {
+      background: rgba(0, 0, 0, 0.4);
+      padding: 2px 6px;
+      border-radius: 6px;
+      font-family: 'JetBrains Mono', monospace;
+      color: #fff;
+    }
+
+    /* Auth Gate */
+    .auth-wrap {
+      min-height: 75vh;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+    }
+
+    .auth-card {
+      width: 100%;
+      max-width: 440px;
+      background: var(--surface);
+      backdrop-filter: blur(20px);
+      border: 1px solid var(--border);
+      border-radius: 22px;
+      padding: 30px 26px;
+      box-shadow: 0 24px 60px rgba(0, 0, 0, 0.65);
+    }
+
+    .auth-card h1 {
+      font-size: 1.35rem;
+      margin-bottom: 6px;
+    }
+
+    .auth-card p {
+      font-size: 0.88rem;
+      color: var(--muted);
+      line-height: 1.55;
+      margin-bottom: 18px;
+    }
+
+    .input-row {
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+    }
+
+    .input-row input {
+      width: 100%;
+      padding: 12px 14px;
+      border-radius: 12px;
+      border: 1px solid var(--border);
+      background: rgba(0, 0, 0, 0.45);
+      color: var(--text);
+      font-family: inherit;
+      font-size: 0.95rem;
+      outline: none;
+    }
+
+    .input-row input:focus {
+      border-color: var(--cyan);
+      box-shadow: 0 0 0 3px rgba(56, 189, 248, 0.16);
+    }
+
+    .auth-error {
+      margin-top: 10px;
+      font-size: 0.83rem;
+      color: var(--red);
+      min-height: 20px;
+    }
+
+    /* KPI Grid */
+    .kpi-grid {
+      display: grid;
+      grid-template-columns: repeat(4, minmax(0, 1fr));
+      gap: 14px;
+      margin-bottom: 18px;
+    }
+
+    .card {
+      background: var(--surface);
+      backdrop-filter: blur(16px);
+      border: 1px solid var(--border);
+      border-radius: 18px;
+      padding: 18px;
+    }
+
+    .kpi-label {
+      font-size: 0.78rem;
+      font-weight: 600;
+      color: var(--muted);
+      text-transform: uppercase;
+      letter-spacing: 0.06em;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      margin-bottom: 10px;
+    }
+
+    .kpi-value {
+      font-size: 2.05rem;
+      font-weight: 800;
+      letter-spacing: -0.02em;
+      line-height: 1.1;
+      margin-bottom: 8px;
+    }
+
+    .kpi-value.grad {
+      background: var(--gradient);
+      -webkit-background-clip: text;
+      -webkit-text-fill-color: transparent;
+    }
+
+    .kpi-sub {
+      font-size: 0.8rem;
+      color: var(--muted);
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px 12px;
+    }
+
+    .kpi-sub strong {
+      color: var(--text);
+      font-weight: 600;
+    }
+
+    /* Chart & Breakdowns */
+    .main-grid {
+      display: grid;
+      grid-template-columns: 1.45fr 1fr;
+      gap: 14px;
+      margin-bottom: 18px;
+    }
+
+    .card-title {
+      font-size: 0.95rem;
+      font-weight: 700;
+      margin-bottom: 14px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+    }
+
+    .legend {
+      display: flex;
+      gap: 12px;
+      font-size: 0.76rem;
+      color: var(--muted);
+      font-weight: 500;
+    }
+
+    .legend span {
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+    }
+
+    .swatch {
+      width: 9px;
+      height: 9px;
+      border-radius: 3px;
+      display: inline-block;
+    }
+
+    .hourly-chart {
+      display: flex;
+      align-items: flex-end;
+      gap: 4px;
+      height: 185px;
+      padding-top: 14px;
+      border-bottom: 1px solid var(--border);
+    }
+
+    .hour-col {
+      flex: 1;
+      min-width: 0;
+      height: 100%;
+      display: flex;
+      flex-direction: column;
+      justify-content: flex-end;
+      align-items: center;
+      gap: 4px;
+      position: relative;
+    }
+
+    .hour-bars {
+      width: 100%;
+      height: calc(100% - 20px);
+      display: flex;
+      align-items: flex-end;
+      justify-content: center;
+      gap: 2px;
+    }
+
+    .bar {
+      width: 45%;
+      max-width: 10px;
+      min-height: 2px;
+      border-radius: 4px 4px 0 0;
+      transition: height 0.35s ease;
+    }
+
+    .bar.visits {
+      background: linear-gradient(180deg, #38bdf8, #2563eb);
+    }
+
+    .bar.chats {
+      background: linear-gradient(180deg, #c084fc, #7c3aed);
+    }
+
+    .hour-lbl {
+      font-size: 0.65rem;
+      color: var(--muted);
+      font-family: 'JetBrains Mono', monospace;
+    }
+
+    .list-rows {
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+    }
+
+    .list-item {
+      display: flex;
+      flex-direction: column;
+      gap: 5px;
+    }
+
+    .list-top {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      font-size: 0.83rem;
+      gap: 8px;
+    }
+
+    .list-name {
+      font-weight: 600;
+      color: var(--text);
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+
+    .list-nums {
+      font-size: 0.77rem;
+      color: var(--muted);
+      font-family: 'JetBrains Mono', monospace;
+      flex-shrink: 0;
+    }
+
+    .progress-track {
+      width: 100%;
+      height: 6px;
+      border-radius: 999px;
+      background: rgba(255, 255, 255, 0.06);
+      overflow: hidden;
+    }
+
+    .progress-fill {
+      height: 100%;
+      border-radius: 999px;
+      background: var(--gradient);
+    }
+
+    .breakdown-grid {
+      display: grid;
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+      gap: 14px;
+      margin-bottom: 18px;
+    }
+
+    .feed-table {
+      width: 100%;
+      border-collapse: collapse;
+      font-size: 0.82rem;
+    }
+
+    .feed-table th {
+      text-align: left;
+      color: var(--muted);
+      font-weight: 600;
+      font-size: 0.74rem;
+      text-transform: uppercase;
+      letter-spacing: 0.05em;
+      padding: 8px 10px;
+      border-bottom: 1px solid var(--border);
+    }
+
+    .feed-table td {
+      padding: 9px 10px;
+      border-bottom: 1px solid rgba(255, 255, 255, 0.04);
+      vertical-align: middle;
+    }
+
+    .badge-type {
+      display: inline-block;
+      padding: 2px 8px;
+      border-radius: 999px;
+      font-size: 0.7rem;
+      font-weight: 700;
+      letter-spacing: 0.04em;
+      text-transform: uppercase;
+    }
+
+    .badge-visit { background: rgba(56, 189, 248, 0.16); color: #7dd3fc; }
+    .badge-chat { background: rgba(168, 85, 247, 0.2); color: #d8b4fe; }
+    .badge-live { background: rgba(52, 211, 153, 0.18); color: #6ee7b7; }
+    .badge-apk { background: rgba(251, 191, 36, 0.18); color: #fde68a; }
+    .badge-err { background: rgba(248, 113, 113, 0.2); color: #fca5a5; }
+
+    .empty-msg {
+      color: var(--muted);
+      font-size: 0.84rem;
+      padding: 18px 0;
+      text-align: center;
+    }
+
+    .table-scroll {
+      overflow-x: auto;
+    }
+
+    @media (max-width: 1024px) {
+      .kpi-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+      .main-grid { grid-template-columns: 1fr; }
+      .breakdown-grid { grid-template-columns: 1fr; }
+    }
+
+    @media (max-width: 560px) {
+      .kpi-grid { grid-template-columns: 1fr; }
+      .hour-lbl.odd { display: none; }
+    }
+  </style>
+</head>
+
+<body>
+  <div class="container">
+    <header class="topbar">
+      <div class="brand">
+        <img src="images/ic_launcher.png" alt="Nakshatra AI" onerror="this.style.display='none'">
+        <div>
+          <div class="brand-title">NAKSHATRA <span class="ai">AI</span> · Launch Monitor</div>
+          <div class="brand-sub">
+            <span id="storageBadge" class="status-pill"><span class="dot"></span> Checking Worker...</span>
+            <span id="lastUpdatedText"></span>
+          </div>
+        </div>
+      </div>
+
+      <div class="controls" id="dashboardControls" style="display:none;">
+        <div class="seg" id="rangeSelector">
+          <button type="button" data-range="today" class="active">Today (IST)</button>
+          <button type="button" data-range="24h">24h</button>
+          <button type="button" data-range="7d">7d</button>
+          <button type="button" data-range="all">All</button>
+        </div>
+        <button type="button" class="btn active-toggle" id="autoRefreshBtn">
+          <span class="dot pulse"></span> Live 15s
+        </button>
+        <button type="button" class="btn" id="refreshNowBtn">Refresh</button>
+        <button type="button" class="btn" id="lockBtn">Lock</button>
+      </div>
+    </header>
+
+    <div id="storageBanner" class="banner"></div>
+
+    <!-- Admin Unlock Screen -->
+    <section id="authSection" class="auth-wrap">
+      <div class="auth-card">
+        <h1>Launch Analytics Login</h1>
+        <p>Enter your Nakshatra AI <code>ANALYTICS_ADMIN_KEY</code> to view live visitor counts, chatters, locations, and language metrics.</p>
+        <form id="authForm" class="input-row">
+          <input type="password" id="adminKeyInput" placeholder="Enter Admin Key" autocomplete="current-password" required>
+          <button type="submit" class="btn primary" id="unlockBtn" style="justify-content:center;padding:12px;">Open Live Dashboard</button>
+        </form>
+        <div id="authError" class="auth-error"></div>
+        <div id="setupHintBox" class="banner" style="margin-top:14px;margin-bottom:0;"></div>
+      </div>
+    </section>
+
+    <!-- Main Dashboard -->
+    <main id="dashboardMain" style="display:none;">
+      <section class="kpi-grid">
+        <div class="card">
+          <div class="kpi-label">
+            <span>Online Right Now (5m)</span>
+            <span class="status-pill ok"><span class="dot pulse"></span> LIVE</span>
+          </div>
+          <div class="kpi-value grad" id="kpiLiveVisitors">0</div>
+          <div class="kpi-sub">
+            <span>Active Chatters: <strong id="kpiLiveChatters">0</strong></span>
+            <span>All-Time Visitors: <strong id="kpiAllVisitors">0</strong></span>
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="kpi-label">
+            <span>Visitors</span>
+            <span id="kpiRangeLabel1">Today</span>
+          </div>
+          <div class="kpi-value" id="kpiUniqueVisitors">0</div>
+          <div class="kpi-sub">
+            <span>Page Views: <strong id="kpiTotalVisits">0</strong></span>
+            <span>APK Clicks: <strong id="kpiApkDownloads">0</strong></span>
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="kpi-label">
+            <span>People Chatting</span>
+            <span id="kpiConversionBadge">0% conv</span>
+          </div>
+          <div class="kpi-value" id="kpiUniqueChatters">0</div>
+          <div class="kpi-sub">
+            <span>Total Messages: <strong id="kpiTotalChats">0</strong></span>
+            <span>All-Time Chats: <strong id="kpiAllChats">0</strong></span>
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="kpi-label">
+            <span>Modes &amp; Speed</span>
+            <span>Avg <strong id="kpiAvgLatency">0</strong> ms</span>
+          </div>
+          <div class="kpi-value" id="kpiVoiceTurns">0</div>
+          <div class="kpi-sub">
+            <span>Text: <strong id="kpiTextTurns">0</strong></span>
+            <span>Web: <strong id="kpiWebChats">0</strong></span>
+            <span>App: <strong id="kpiAppChats">0</strong></span>
+            <span>Search: <strong id="kpiSearchChats">0</strong></span>
+          </div>
+        </div>
+      </section>
+
+      <section class="main-grid">
+        <div class="card">
+          <div class="card-title">
+            <span>Today's Launch Hourly Traffic (IST)</span>
+            <div class="legend">
+              <span><i class="swatch" style="background:#38bdf8;"></i> Visits</span>
+              <span><i class="swatch" style="background:#a855f7;"></i> Chats</span>
+            </div>
+          </div>
+          <div class="hourly-chart" id="hourlyChart"></div>
+        </div>
+
+        <div class="card">
+          <div class="card-title">
+            <span>Top Pages &amp; Languages</span>
+          </div>
+          <div style="display:grid;grid-template-columns:1fr 1fr;gap:14px;">
+            <div>
+              <div style="font-size:0.75rem;color:var(--muted);margin-bottom:8px;font-weight:600;">PAGES VISITED</div>
+              <div class="list-rows" id="pagesList"></div>
+            </div>
+            <div>
+              <div style="font-size:0.75rem;color:var(--muted);margin-bottom:8px;font-weight:600;">CHAT LANGUAGES</div>
+              <div class="list-rows" id="languagesList"></div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <section class="breakdown-grid">
+        <div class="card">
+          <div class="card-title"><span>Cities &amp; Countries</span></div>
+          <div class="list-rows" id="locationsList"></div>
+        </div>
+        <div class="card">
+          <div class="card-title"><span>Devices &amp; Platforms</span></div>
+          <div class="list-rows" id="devicesList"></div>
+        </div>
+        <div class="card">
+          <div class="card-title"><span>Traffic Sources</span></div>
+          <div class="list-rows" id="referrersList"></div>
+        </div>
+      </section>
+
+      <section class="card" style="margin-bottom:18px;">
+        <div class="card-title">
+          <span>Recent Live Activity (Privacy-Safe — No Chat Text Stored)</span>
+          <span style="font-size:0.76rem;color:var(--muted);" id="todayIstLabel"></span>
+        </div>
+        <div class="table-scroll">
+          <table class="feed-table">
+            <thead>
+              <tr>
+                <th>Time</th>
+                <th>Event</th>
+                <th>Page / Mode</th>
+                <th>Location</th>
+                <th>Device</th>
+                <th>Language</th>
+                <th>Speed</th>
+              </tr>
+            </thead>
+            <tbody id="recentFeedBody"></tbody>
+          </table>
+        </div>
+      </section>
+
+      <section class="card">
+        <div class="card-title"><span>Daily Launch History (Last 14 Days)</span></div>
+        <div class="table-scroll">
+          <table class="feed-table">
+            <thead>
+              <tr>
+                <th>Date (IST)</th>
+                <th>Unique Visitors</th>
+                <th>Total Visits</th>
+                <th>Unique Chatters</th>
+                <th>Total Chats</th>
+              </tr>
+            </thead>
+            <tbody id="dailyBody"></tbody>
+          </table>
+        </div>
+      </section>
+    </main>
+  </div>
+
+  <script>
+    (function () {
+      var WORKER_BASE = 'https://small-leaf-d4fb.bunnypraveen939.workers.dev';
+      var KEY_STORAGE = 'nakshatra_analytics_admin_key';
+
+      var LANG_LABELS = {
+        te: 'Telugu (te)',
+        en: 'English (en)',
+        hi: 'Hindi (hi)',
+        ta: 'Tamil (ta)',
+        ml: 'Malayalam (ml)',
+        kn: 'Kannada (kn)',
+        mr: 'Marathi (mr)',
+        bn: 'Bengali (bn)',
+        gu: 'Gujarati (gu)',
+        pa: 'Punjabi (pa)',
+        or: 'Odia (or)'
+      };
+
+      var state = {
+        adminKey: sessionStorage.getItem(KEY_STORAGE) || '',
+        range: 'today',
+        autoRefresh: true,
+        timer: null
+      };
+
+      function esc(val) {
+        return String(val == null ? '' : val)
+          .replace(/&/g, '&amp;')
+          .replace(/</g, '&lt;')
+          .replace(/>/g, '&gt;')
+          .replace(/"/g, '&quot;')
+          .replace(/'/g, '&#39;');
+      }
+
+      function num(n) {
+        return Number(n || 0).toLocaleString('en-IN');
+      }
+
+      function relativeTime(ms) {
+        var diff = Math.max(0, Math.round((Date.now() - ms) / 1000));
+        if (diff < 10) return 'Just now';
+        if (diff < 60) return diff + 's ago';
+        if (diff < 3600) return Math.floor(diff / 60) + 'm ago';
+        if (diff < 86400) return Math.floor(diff / 3600) + 'h ago';
+        return Math.floor(diff / 86400) + 'd ago';
+      }
+
+      function updateStorageBadge(mode, adminConfigured) {
+        var badge = document.getElementById('storageBadge');
+        var banner = document.getElementById('storageBanner');
+        if (mode === 'd1') {
+          badge.className = 'status-pill ok';
+          badge.innerHTML = '<span class="dot pulse"></span> Cloudflare D1 Connected';
+          banner.className = 'banner';
+          banner.innerHTML = '';
+        } else {
+          badge.className = 'status-pill warn';
+          badge.innerHTML = '<span class="dot"></span> Memory Fallback (Bind D1)';
+          banner.className = 'banner show';
+          banner.innerHTML =
+            '<strong>Persistent Database Setup Needed:</strong> Bind a Cloudflare D1 database named <code>ANALYTICS_DB</code> to Worker <code>small-leaf-d4fb</code> so launch counts persist across all global regions and restarts.';
+        }
+
+        var hintBox = document.getElementById('setupHintBox');
+        if (adminConfigured === false) {
+          hintBox.className = 'banner show';
+          hintBox.innerHTML =
+            '<strong>Admin Secret Missing:</strong> Add secret <code>ANALYTICS_ADMIN_KEY</code> in Cloudflare Worker <code>small-leaf-d4fb</code> settings (Variables &amp; Secrets) before logging in.';
+        } else {
+          hintBox.className = 'banner';
+          hintBox.innerHTML = '';
+        }
+      }
+
+      async function checkStatus() {
+        try {
+          var res = await fetch(WORKER_BASE + '/analytics/status');
+          if (!res.ok) return;
+          var data = await res.json();
+          updateStorageBadge(data.storage_mode, data.admin_key_configured);
+        } catch (e) {}
+      }
+
+      function renderBarList(containerId, items, valueFn, subtitleFn) {
+        var el = document.getElementById(containerId);
+        if (!items || !items.length) {
+          el.innerHTML = '<div class="empty-msg">No activity recorded yet</div>';
+          return;
+        }
+        var maxVal = 1;
+        for (var i = 0; i < items.length; i++) {
+          var v = valueFn(items[i]);
+          if (v > maxVal) maxVal = v;
+        }
+        el.innerHTML = items.map(function (item) {
+          var val = valueFn(item);
+          var pct = Math.max(4, Math.round((val / maxVal) * 100));
+          return (
+            '<div class="list-item">' +
+              '<div class="list-top">' +
+                '<span class="list-name">' + esc(item.label) + '</span>' +
+                '<span class="list-nums">' + esc(subtitleFn(item)) + '</span>' +
+              '</div>' +
+              '<div class="progress-track"><div class="progress-fill" style="width:' + pct + '%"></div></div>' +
+            '</div>'
+          );
+        }).join('');
+      }
+
+      function renderHourlyChart(hourly) {
+        var el = document.getElementById('hourlyChart');
+        if (!hourly || !hourly.length) {
+          el.innerHTML = '<div class="empty-msg" style="width:100%;">No hourly data yet</div>';
+          return;
+        }
+        var maxVal = 1;
+        for (var i = 0; i < hourly.length; i++) {
+          if (hourly[i].visits > maxVal) maxVal = hourly[i].visits;
+          if (hourly[i].chats > maxVal) maxVal = hourly[i].chats;
+        }
+        el.innerHTML = hourly.map(function (h, idx) {
+          var vPct = h.visits > 0 ? Math.max(4, Math.round((h.visits / maxVal) * 100)) : 2;
+          var cPct = h.chats > 0 ? Math.max(4, Math.round((h.chats / maxVal) * 100)) : 2;
+          var title = h.label + ' IST — Visits: ' + h.visits + ', Chats: ' + h.chats;
+          return (
+            '<div class="hour-col" title="' + esc(title) + '">' +
+              '<div class="hour-bars">' +
+                '<div class="bar visits" style="height:' + vPct + '%;opacity:' + (h.visits ? 1 : 0.22) + '"></div>' +
+                '<div class="bar chats" style="height:' + cPct + '%;opacity:' + (h.chats ? 1 : 0.22) + '"></div>' +
+              '</div>' +
+              '<span class="hour-lbl ' + (idx % 2 === 1 ? 'odd' : '') + '">' + esc(String(h.hour).padStart(2, '0')) + '</span>' +
+            '</div>'
+          );
+        }).join('');
+      }
+
+      function eventBadge(type) {
+        if (type === 'page_view') return '<span class="badge-type badge-visit">Visit</span>';
+        if (type === 'chat_message') return '<span class="badge-type badge-chat">Chat</span>';
+        if (type === 'live_turn' || type === 'live_start') return '<span class="badge-type badge-live">Voice</span>';
+        if (type === 'download_apk') return '<span class="badge-type badge-apk">APK</span>';
+        if (type === 'chat_error') return '<span class="badge-type badge-err">Error</span>';
+        return '<span class="badge-type badge-visit">' + esc(type) + '</span>';
+      }
+
+      function renderSummary(data) {
+        updateStorageBadge(data.storage_mode, true);
+        var ov = data.overview || {};
+
+        document.getElementById('kpiLiveVisitors').textContent = num(ov.live_visitors_5m);
+        document.getElementById('kpiLiveChatters').textContent = num(ov.live_chatters_5m);
+        document.getElementById('kpiAllVisitors').textContent = num(ov.all_time_unique_visitors);
+
+        document.getElementById('kpiUniqueVisitors').textContent = num(ov.unique_visitors);
+        document.getElementById('kpiTotalVisits').textContent = num(ov.total_visits);
+        document.getElementById('kpiApkDownloads').textContent = num(ov.apk_downloads);
+        document.getElementById('kpiRangeLabel1').textContent = data.range.toUpperCase();
+
+        document.getElementById('kpiUniqueChatters').textContent = num(ov.unique_chatters);
+        document.getElementById('kpiTotalChats').textContent = num(ov.total_chats);
+        document.getElementById('kpiAllChats').textContent = num(ov.all_time_chats);
+        document.getElementById('kpiConversionBadge').textContent = (ov.chat_conversion_pct || 0) + '% conv';
+
+        document.getElementById('kpiVoiceTurns').textContent = num(ov.live_voice_turns) + ' voice';
+        document.getElementById('kpiTextTurns').textContent = num(ov.text_chat_turns);
+        document.getElementById('kpiWebChats').textContent = num(ov.web_chats);
+        document.getElementById('kpiAppChats').textContent = num(ov.app_chats);
+        document.getElementById('kpiSearchChats').textContent = num(ov.search_chats);
+        document.getElementById('kpiAvgLatency').textContent = num(ov.avg_latency_ms);
+
+        document.getElementById('todayIstLabel').textContent = 'Today (IST): ' + (data.today_ist || '');
+        document.getElementById('lastUpdatedText').textContent = 'Updated ' + new Date().toLocaleTimeString();
+
+        renderHourlyChart(data.hourly || []);
+
+        renderBarList(
+          'pagesList',
+          data.by_page || [],
+          function (r) { return r.visits; },
+          function (r) { return num(r.visits) + ' (' + num(r.unique_visitors) + ' uniq)'; }
+        );
+
+        var langs = (data.by_language || []).map(function (r) {
+          return { label: LANG_LABELS[r.label] || r.label, count: r.count };
+        });
+        renderBarList(
+          'languagesList',
+          langs,
+          function (r) { return r.count; },
+          function (r) { return num(r.count) + ' chats'; }
+        );
+
+        renderBarList(
+          'locationsList',
+          data.by_location || [],
+          function (r) { return r.visits + r.chats; },
+          function (r) { return num(r.visits) + 'v · ' + num(r.chats) + 'c'; }
+        );
+
+        renderBarList(
+          'devicesList',
+          data.by_device || [],
+          function (r) { return r.visits + r.chats; },
+          function (r) { return num(r.visits) + 'v · ' + num(r.chats) + 'c'; }
+        );
+
+        renderBarList(
+          'referrersList',
+          data.by_referrer || [],
+          function (r) { return r.count; },
+          function (r) { return num(r.count) + ' visits'; }
+        );
+
+        var feedBody = document.getElementById('recentFeedBody');
+        var recent = data.recent_activity || [];
+        if (!recent.length) {
+          feedBody.innerHTML = '<tr><td colspan="7" class="empty-msg">Waiting for visitors or chats...</td></tr>';
+        } else {
+          feedBody.innerHTML = recent.map(function (ev) {
+            var loc = ev.city && ev.country && ev.country !== 'XX'
+              ? ev.city + ', ' + ev.country
+              : (ev.country && ev.country !== 'XX' ? ev.country : '—');
+            var target = ev.page || '—';
+            if (ev.mode) target += ' (' + ev.mode + ')';
+            var spd = ev.latency_ms ? ev.latency_ms + 'ms' : '—';
+            return (
+              '<tr>' +
+                '<td style="color:var(--muted);white-space:nowrap;">' + esc(relativeTime(ev.created_at)) + '</td>' +
+                '<td>' + eventBadge(ev.event_type) + '</td>' +
+                '<td>' + esc(target) + '</td>' +
+                '<td>' + esc(loc) + '</td>' +
+                '<td>' + esc(ev.device_type || ev.client_type) + '</td>' +
+                '<td>' + esc(ev.lang || '—') + '</td>' +
+                '<td style="font-family:JetBrains Mono,monospace;color:var(--muted);">' + esc(spd) + '</td>' +
+              '</tr>'
+            );
+          }).join('');
+        }
+
+        var dailyBody = document.getElementById('dailyBody');
+        var daily = (data.daily || []).slice().reverse();
+        if (!daily.length) {
+          dailyBody.innerHTML = '<tr><td colspan="5" class="empty-msg">No daily records yet</td></tr>';
+        } else {
+          dailyBody.innerHTML = daily.map(function (d) {
+            return (
+              '<tr>' +
+                '<td style="font-family:JetBrains Mono,monospace;">' + esc(d.day) + '</td>' +
+                '<td><strong>' + num(d.unique_visitors) + '</strong></td>' +
+                '<td>' + num(d.visits) + '</td>' +
+                '<td><strong>' + num(d.unique_chatters) + '</strong></td>' +
+                '<td>' + num(d.chats) + '</td>' +
+              '</tr>'
+            );
+          }).join('');
+        }
+      }
+
+      async function fetchSummary(isInitialUnlock) {
+        if (!state.adminKey) return false;
+        var errEl = document.getElementById('authError');
+        try {
+          var res = await fetch(WORKER_BASE + '/analytics/summary?range=' + encodeURIComponent(state.range), {
+            headers: { 'X-Admin-Key': state.adminKey }
+          });
+          var data = await res.json().catch(function () { return null; });
+          if (!res.ok || !data || !data.ok) {
+            var msg = (data && data.error) || ('HTTP ' + res.status);
+            if (res.status === 401 || res.status === 503) {
+              sessionStorage.removeItem(KEY_STORAGE);
+              state.adminKey = '';
+              showAuthScreen(msg);
+            } else if (isInitialUnlock) {
+              errEl.textContent = msg;
+            }
+            return false;
+          }
+          sessionStorage.setItem(KEY_STORAGE, state.adminKey);
+          showDashboard();
+          renderSummary(data);
+          return true;
+        } catch (err) {
+          if (isInitialUnlock) errEl.textContent = 'Unable to connect to Worker: ' + (err.message || 'Network error');
+          return false;
+        }
+      }
+
+      function showAuthScreen(errorMsg) {
+        document.getElementById('authSection').style.display = 'flex';
+        document.getElementById('dashboardMain').style.display = 'none';
+        document.getElementById('dashboardControls').style.display = 'none';
+        document.getElementById('authError').textContent = errorMsg || '';
+        stopAutoRefresh();
+      }
+
+      function showDashboard() {
+        document.getElementById('authSection').style.display = 'none';
+        document.getElementById('dashboardMain').style.display = 'block';
+        document.getElementById('dashboardControls').style.display = 'flex';
+        document.getElementById('authError').textContent = '';
+        startAutoRefresh();
+      }
+
+      function stopAutoRefresh() {
+        if (state.timer) {
+          clearInterval(state.timer);
+          state.timer = null;
+        }
+      }
+
+      function startAutoRefresh() {
+        stopAutoRefresh();
+        if (!state.autoRefresh) return;
+        state.timer = setInterval(function () {
+          if (!document.hidden && state.adminKey) {
+            fetchSummary(false);
+          }
+        }, 15000);
+      }
+
+      document.getElementById('authForm').addEventListener('submit', async function (e) {
+        e.preventDefault();
+        var btn = document.getElementById('unlockBtn');
+        var val = document.getElementById('adminKeyInput').value.trim();
+        if (!val) return;
+        btn.disabled = true;
+        btn.textContent = 'Checking...';
+        state.adminKey = val;
+        await fetchSummary(true);
+        btn.disabled = false;
+        btn.textContent = 'Open Live Dashboard';
+      });
+
+      document.getElementById('rangeSelector').addEventListener('click', function (e) {
+        var btn = e.target.closest('button[data-range]');
+        if (!btn) return;
+        state.range = btn.getAttribute('data-range');
+        var all = document.querySelectorAll('#rangeSelector button');
+        for (var i = 0; i < all.length; i++) {
+          all[i].classList.toggle('active', all[i] === btn);
+        }
+        fetchSummary(false);
+      });
+
+      document.getElementById('autoRefreshBtn').addEventListener('click', function () {
+        state.autoRefresh = !state.autoRefresh;
+        this.classList.toggle('active-toggle', state.autoRefresh);
+        this.innerHTML = state.autoRefresh
+          ? '<span class="dot pulse"></span> Live 15s'
+          : '<span class="dot"></span> Paused';
+        if (state.autoRefresh) startAutoRefresh();
+        else stopAutoRefresh();
+      });
+
+      document.getElementById('refreshNowBtn').addEventListener('click', function () {
+        fetchSummary(false);
+      });
+
+      document.getElementById('lockBtn').addEventListener('click', function () {
+        sessionStorage.removeItem(KEY_STORAGE);
+        state.adminKey = '';
+        document.getElementById('adminKeyInput').value = '';
+        showAuthScreen('');
+      });
+
+      checkStatus();
+      if (state.adminKey) {
+        fetchSummary(false);
+      }
+    })();
+  </script>
+</body>
+
+</html>

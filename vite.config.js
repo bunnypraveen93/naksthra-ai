@@ -11,7 +11,9 @@ const STATIC_ROOT_FILES = [
   'terms.html',
   'privacy.html',
   'google19e8e43c43f0d1de.html',
-  'style.css'
+  'style.css',
+  'analytics-tracker.js',
+  'analytics.html'
 ];
 
 const STATIC_ROOT_DIRS = ['images'];
