@@ -1,4 +1,4 @@
-import { useCallback, useRef } from 'react';
+import { useCallback, useMemo, useRef } from 'react';
 import { classifyMicError, LiveAudioEngine } from '../audio/liveAudioEngine';
 import { LANG_NAME_MAP, TELUGU_LIVE_STATUS_TEXT } from '../config/prompts';
 import { trackAnalyticsEvent } from '../services/analytics';
@@ -673,12 +673,15 @@ export function useClassicLive({
     return ok;
   }, [onAudioBlockedChange, onStateChange]);
 
-  return {
-    start,
-    stop,
-    setMuted,
-    setChimesEnabled,
-    interrupt,
-    resumeAudio
-  };
+  return useMemo(
+    () => ({
+      start,
+      stop,
+      setMuted,
+      setChimesEnabled,
+      interrupt,
+      resumeAudio
+    }),
+    [start, stop, setMuted, setChimesEnabled, interrupt, resumeAudio]
+  );
 }

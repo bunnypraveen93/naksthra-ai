@@ -1,4 +1,4 @@
-import { useCallback, useRef } from 'react';
+import { useCallback, useMemo, useRef } from 'react';
 import { classifyMicError, LiveAudioEngine } from '../audio/liveAudioEngine';
 import { trackAnalyticsEvent } from '../services/analytics';
 import { GeminiLiveClient } from '../services/geminiLiveClient';
@@ -341,12 +341,15 @@ export function useGeminiLive({
     return ok;
   }, [onAudioBlockedChange, onStateChange]);
 
-  return {
-    start,
-    stop,
-    setMuted,
-    setChimesEnabled,
-    interrupt,
-    resumeAudio
-  };
+  return useMemo(
+    () => ({
+      start,
+      stop,
+      setMuted,
+      setChimesEnabled,
+      interrupt,
+      resumeAudio
+    }),
+    [start, stop, setMuted, setChimesEnabled, interrupt, resumeAudio]
+  );
 }

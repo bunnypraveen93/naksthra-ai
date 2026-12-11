@@ -190,19 +190,24 @@ export function useLiveMode({
   );
 
   const openLiveMode = useCallback(async () => {
-    onBeforeOpen?.();
-    fetch(API_ENDPOINTS.HEALTH).catch(() => {});
-    warmNakshatraLocation().catch(() => {});
-    trackAnalyticsEvent('live_start', { page: '/chat.html#live', mode: liveEngineRef.current === 'gemini' ? 'gemini_live' : 'classic_live' });
-    isLiveActiveRef.current = true;
-    setIsLiveActive(true);
-    setAudioBlocked(false);
-    setMicError('');
-    setUserCaption('');
-    setAiCaption('');
-    startOrbLoop();
-    await startActiveEngine(liveEngineRef.current);
-  }, [onBeforeOpen, startActiveEngine, startOrbLoop]);
+    try {
+      onBeforeOpen?.();
+      fetch(API_ENDPOINTS.HEALTH).catch(() => {});
+      warmNakshatraLocation().catch(() => {});
+      trackAnalyticsEvent('live_start', { page: '/chat.html#live', mode: liveEngineRef.current === 'gemini' ? 'gemini_live' : 'classic_live' });
+      isLiveActiveRef.current = true;
+      setIsLiveActive(true);
+      setAudioBlocked(false);
+      setMicError('');
+      setUserCaption('');
+      setAiCaption('');
+      startOrbLoop();
+      await startActiveEngine(liveEngineRef.current);
+    } catch (err) {
+      showErrorToast?.(err?.message || 'Unable to start Live Mode.');
+      setMicError(err?.message || 'Unable to start Live Mode.');
+    }
+  }, [onBeforeOpen, showErrorToast, startActiveEngine, startOrbLoop]);
 
   const closeLiveMode = useCallback(async () => {
     isLiveActiveRef.current = false;
@@ -210,6 +215,9 @@ export function useLiveMode({
     stopOrbLoop();
     await Promise.all([gemini.stop(), classic.stop()]);
   }, [classic, gemini, stopOrbLoop]);
+
+  const closeLiveModeRef = useRef(closeLiveMode);
+  closeLiveModeRef.current = closeLiveMode;
 
   const interruptAI = useCallback(() => {
     if (liveEngineRef.current === 'gemini') gemini.interrupt();
@@ -312,9 +320,9 @@ export function useLiveMode({
   useEffect(() => {
     return () => {
       if (tapBlinkTimerRef.current) clearTimeout(tapBlinkTimerRef.current);
-      closeLiveMode();
+      closeLiveModeRef.current?.();
     };
-  }, [closeLiveMode]);
+  }, []);
 
   return {
     isLiveActive,
