@@ -122,7 +122,7 @@ export function useClassicLive({
         return langModeRef.current;
       }
       const sig = analyzeLanguageSignal(transcript, true, sttMeta, activeLang, langModeRef.current);
-      if (sig.strength === 'explicit' || sig.strength === 'strong') {
+      if (sig.strength === 'explicit' || sig.strength === 'strong' || sig.strength === 'moderate') {
         pendingLangRef.current = null;
         pendingCountRef.current = 0;
         return sig.lang;
@@ -132,7 +132,7 @@ export function useClassicLive({
         pendingCountRef.current = 0;
         return activeLang;
       }
-      if (sig.strength === 'moderate') {
+      if (sig.strength === 'weak') {
         if (pendingLangRef.current === sig.lang) pendingCountRef.current += 1;
         else {
           pendingLangRef.current = sig.lang;
@@ -158,7 +158,15 @@ export function useClassicLive({
           return;
         }
         const u = new SpeechSynthesisUtterance(text);
-        u.lang = lang === 'te' ? 'te-IN' : lang === 'hi' ? 'hi-IN' : 'en-IN';
+        const targetLocale = lang === 'te' ? 'te-IN' : lang === 'hi' ? 'hi-IN' : 'en-IN';
+        u.lang = targetLocale;
+        try {
+          const voices = window.speechSynthesis.getVoices?.() || [];
+          const match =
+            voices.find((v) => v.lang?.toLowerCase() === targetLocale.toLowerCase()) ||
+            voices.find((v) => v.lang?.toLowerCase().startsWith((lang || 'en').toLowerCase()));
+          if (match) u.voice = match;
+        } catch {}
         isAITalkingRef.current = true;
         aiStartAtRef.current = Date.now();
         onStateChange?.('speaking', 'Speaking');
