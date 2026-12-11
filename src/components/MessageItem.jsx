@@ -1,17 +1,8 @@
 import React, { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { closePartialCodeFence, renderMarkdownClean } from '../utils/markdown';
 
-const SPEECH_LOCALE_MAP = {
-  te: 'te-IN',
-  hi: 'hi-IN',
-  ta: 'ta-IN',
-  ml: 'ml-IN',
-  kn: 'kn-IN'
-};
-
-export const MessageItem = memo(function MessageItem({ message, currentLanguageRef, onContinue }) {
+export const MessageItem = memo(function MessageItem({ message, isSpeaking = false, onToggleSpeak, onContinue }) {
   const [copiedReply, setCopiedReply] = useState(false);
-  const [isSpeaking, setIsSpeaking] = useState(false);
   const bubbleRef = useRef(null);
   const copyTimerRef = useRef(null);
 
@@ -66,23 +57,8 @@ export const MessageItem = memo(function MessageItem({ message, currentLanguageR
   }, [message.content]);
 
   const handleSpeakReply = useCallback(() => {
-    const text = bubbleRef.current?.innerText || message.content;
-    if (!text || !window.speechSynthesis) return;
-    if (isSpeaking) {
-      window.speechSynthesis.cancel();
-      setIsSpeaking(false);
-      return;
-    }
-    if (window.speechSynthesis.speaking) {
-      window.speechSynthesis.cancel();
-    }
-    const utter = new SpeechSynthesisUtterance(text);
-    utter.lang = SPEECH_LOCALE_MAP[currentLanguageRef?.current] || 'en-US';
-    utter.onend = () => setIsSpeaking(false);
-    utter.onerror = () => setIsSpeaking(false);
-    setIsSpeaking(true);
-    window.speechSynthesis.speak(utter);
-  }, [currentLanguageRef, isSpeaking, message.content]);
+    onToggleSpeak?.(message);
+  }, [message, onToggleSpeak]);
 
   if (message.role === 'user') {
     return (

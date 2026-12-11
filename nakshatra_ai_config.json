@@ -1,10 +1,10 @@
 {
   "meta": {
     "name": "Nakshatra AI",
-    "config_version": "1.2.0",
-    "prompt_version": "v1.3",
-    "updated": "2026-11-27",
-    "notes": "Aligned with worker.js v1.3 history-aware live language continuity, unambiguous Romanized detection, reasoning, calculator verification, and anti-hallucination pipeline."
+    "config_version": "1.3.0",
+    "prompt_version": "v1.4",
+    "updated": "2026-12-11",
+    "notes": "Aligned with worker.js v1.4 Gemini Live ephemeral tokens (v1alpha affective dialog + proactivity + 1007 retry guard), live tool grounding, Vaaduka Bhasha Telugu, and Classic Sarvam/Groq fallback."
   },
 
   "languages": {
@@ -128,6 +128,42 @@
         "token_multiplier": 1.2
       },
       {
+        "code": "ar",
+        "name": "Arabic",
+        "script": "Arabic",
+        "unicode_range": "U+0600-U+06FF",
+        "respectful_you": "",
+        "speech_locale": "ar-SA",
+        "token_multiplier": 2.5
+      },
+      {
+        "code": "ja",
+        "name": "Japanese",
+        "script": "Japanese",
+        "unicode_range": "U+3040-U+30FF",
+        "respectful_you": "",
+        "speech_locale": "ja-JP",
+        "token_multiplier": 2.0
+      },
+      {
+        "code": "ko",
+        "name": "Korean",
+        "script": "Korean",
+        "unicode_range": "U+AC00-U+D7AF",
+        "respectful_you": "",
+        "speech_locale": "ko-KR",
+        "token_multiplier": 2.0
+      },
+      {
+        "code": "zh",
+        "name": "Chinese",
+        "script": "Chinese",
+        "unicode_range": "U+4E00-U+9FFF",
+        "respectful_you": "",
+        "speech_locale": "zh-CN",
+        "token_multiplier": 1.5
+      },
+      {
         "code": "en",
         "name": "English",
         "script": "Latin",
@@ -211,6 +247,22 @@
       "max_completion_tokens": 350,
       "reasoning_effort": "none",
       "fallback_reasoning_effort": "low"
+    },
+    "gemini_live": {
+      "audio_only": true,
+      "api_version": "v1alpha",
+      "model_chain": [
+        "gemini-3.8-live",
+        "gemini-3.1-flash-live-preview",
+        "gemini-2.5-flash-native-audio-preview-12-2025"
+      ],
+      "default_voice": "Aoede",
+      "available_voices": ["Aoede", "Kore", "Puck", "Zephyr", "Leda", "Charon", "Fenrir", "Orus"],
+      "temperature": 0.65,
+      "enable_affective_dialog": true,
+      "proactive_audio": true,
+      "input_mime": "audio/pcm;rate=16000",
+      "output_mime": "audio/pcm;rate=24000"
     },
     "apply_language_multiplier_to_output_cap": true
   },

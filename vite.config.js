@@ -81,6 +81,12 @@ function nakshatraMultiHostPlugin() {
         rmSync(rootAssetsDir, { recursive: true, force: true });
         cpSync(distAssetsDir, rootAssetsDir, { recursive: true });
       }
+      const distWorkletsDir = join(outDir, 'worklets');
+      const rootWorkletsDir = join(rootDir, 'worklets');
+      if (existsSync(distWorkletsDir)) {
+        rmSync(rootWorkletsDir, { recursive: true, force: true });
+        cpSync(distWorkletsDir, rootWorkletsDir, { recursive: true });
+      }
     }
   };
 }

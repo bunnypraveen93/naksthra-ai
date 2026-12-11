@@ -23,8 +23,8 @@ export function analyzeLanguageSignal(
   const lower = t.toLowerCase();
   const normalized = lower.replace(/^[\s.,!?'"~…\-–—।]+|[\s.,!?'"~…\-–—।]+$/gu, '').replace(/\s+/g, ' ');
 
-  // 1. Explicit language switch requests (ignore meta-questions like "how do you say X in Telugu")
-  const isMetaLangQuestion = /\b(?:how\s+do\s+you\s+say|how\s+to\s+say|what\s+is\s+the\s+word|why\s+do\s+people|do\s+people\s+speak)\b/i.test(
+  // 1. Explicit language switch requests (ignore meta-questions like "how do you say X in Telugu" / "translate X into English")
+  const isMetaLangQuestion = /\b(?:how\s+do\s+you\s+say|how\s+to\s+say|what\s+is\s+the\s+word|meaning\s+of|what\s+does\s+.+\s+mean|translate\b|why\s+do\s+people|do\s+people\s+speak)\b/i.test(
     lower
   );
   const reqLang = {
@@ -115,7 +115,9 @@ export function analyzeLanguageSignal(
     return { lang: fallbackLang, strength: 'neutral', isBackchannel: true };
   }
 
-  const acousticCode = sttMeta?.languageCode ? String(sttMeta.languageCode).toLowerCase().split('-')[0] : '';
+  const acousticCode = sttMeta?.languageCode
+    ? String(sttMeta.languageCode).toLowerCase().split(/[-_]/)[0].replace(/^od$/, 'or')
+    : '';
   const acousticProb = Number(sttMeta?.languageProbability || 0);
 
   const englishWordMatches =
@@ -154,7 +156,7 @@ export function analyzeLanguageSignal(
     const scriptCode = bestScript === 'hi' && acousticCode === 'mr' ? 'mr' : bestScript;
     const indicTokens = t.split(/\s+/).filter((tok) => /[\u0900-\u0DFF]/.test(tok));
     const isEnglishMatrixWithQuotedIndic =
-      latinCount > bestCount * 2.2 && indicTokens.length <= 1 && englishWordMatches.length >= 2;
+      isMetaLangQuestion || (latinCount > bestCount * 2.2 && indicTokens.length <= 1 && englishWordMatches.length >= 2);
 
     if (!isEnglishMatrixWithQuotedIndic) {
       if (scriptCode === fallbackLang || !isVoiceInput) {
@@ -420,6 +422,14 @@ export function isLiveReplyLanguageMismatch(replyText, targetLang) {
     const nonLatinCount = (t.match(/[\u0900-\u0DFF\u0600-\u06FF\u3040-\u30FF\u4E00-\u9FFF\uAC00-\uD7AF]/g) || []).length;
     return (nonLatinCount >= 4 && latinWords.length < 4) || nonLatinCount > latinWords.length * 3;
   }
+  if (['es', 'fr', 'de'].includes(targetLang)) {
+    const nonLatinCount = (t.match(/[\u0900-\u0DFF\u0600-\u06FF\u3040-\u30FF\u4E00-\u9FFF\uAC00-\uD7AF]/g) || []).length;
+    return nonLatinCount >= 4 && latinWords.length < 4;
+  }
+  if (targetLang === 'ar') return !/[\u0600-\u06FF]/.test(t) && latinWords.length >= 3;
+  if (targetLang === 'ja') return !/[\u3040-\u30FF\u4E00-\u9FFF]/.test(t) && latinWords.length >= 3;
+  if (targetLang === 'ko') return !/[\uAC00-\uD7AF]/.test(t) && latinWords.length >= 3;
+  if (targetLang === 'zh') return !/[\u4E00-\u9FFF]/.test(t) && latinWords.length >= 3;
   return false;
 }
 
@@ -447,9 +457,15 @@ export function resolveTtsVoice(txt, hintLang) {
   }
   const latin = (txt.match(/[a-zA-Z]/g) || []).length;
   const indicLangs = ['te', 'hi', 'mr', 'ta', 'ml', 'kn', 'bn', 'gu', 'pa', 'or'];
+  const globalLangs = ['es', 'fr', 'de', 'ar', 'ja', 'ko', 'zh'];
   let lang = base;
   if (bestN >= 2) lang = best === 'hi' && base === 'mr' ? 'mr' : best;
+  else if (/[\u0600-\u06FF]{2,}/.test(txt)) lang = 'ar';
+  else if (/[\u3040-\u30FF]{2,}/.test(txt)) lang = 'ja';
+  else if (/[\uAC00-\uD7AF]{2,}/.test(txt)) lang = 'ko';
+  else if (/[\u4E00-\u9FFF]{2,}/.test(txt)) lang = 'zh';
   else if (bestN === 0 && latin >= 3 && indicLangs.includes(base)) lang = 'en';
+
   const langMap = {
     en: 'en-IN',
     hi: 'hi-IN',
@@ -461,8 +477,16 @@ export function resolveTtsVoice(txt, hintLang) {
     bn: 'bn-IN',
     gu: 'gu-IN',
     pa: 'pa-IN',
-    or: 'od-IN'
+    or: 'od-IN',
+    es: 'es-ES',
+    fr: 'fr-FR',
+    de: 'de-DE',
+    ar: 'ar-SA',
+    ja: 'ja-JP',
+    ko: 'ko-KR',
+    zh: 'zh-CN'
   };
+  const isGlobalEl = globalLangs.includes(lang);
   const regional = ['ta', 'ml', 'kn', 'mr', 'bn', 'gu', 'pa', 'or'].includes(lang);
   return {
     lang,
@@ -475,6 +499,6 @@ export function resolveTtsVoice(txt, hintLang) {
         : lang === 'hi'
           ? 'kavya_hi_conversational'
           : 'kavitha_te_conversation',
-    useEl: false
+    useEl: isGlobalEl
   };
 }

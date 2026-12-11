@@ -1,8 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { SYSTEM_PROMPT } from '../config/prompts';
 import { continueChatCompletion, sendChatCompletion } from '../services/chatApi';
 import { trackAnalyticsEvent } from '../services/analytics';
-import { detectLanguage, getLangDirective } from '../utils/language';
+import { detectLanguage } from '../utils/language';
 import {
   classifyPromptComplexity,
   cleanTeluguOutput,
@@ -77,46 +76,145 @@ export function useChatSession({ showErrorToast, ensurePlaybackUnlocked }) {
     return chatId;
   }, []);
 
-  const appendUserMessage = useCallback(
-    (text) => {
-      const chatId = ensureRecentChatForPrompt(text);
-      const id = makeId('user');
-      setMessages((prev) => {
-        const next = [...prev, { id, role: 'user', content: text }];
-        syncSavedSession(chatId, next, conversationHistoryRef.current);
-        return next;
-      });
-      return id;
-    },
-    [ensureRecentChatForPrompt, syncSavedSession]
-  );
+  const abortActiveChat = useCallback(() => {
+    stopTypingAnimation();
+    if (activeAbortRef.current) {
+      try {
+        activeAbortRef.current.abort();
+      } catch {}
+      activeAbortRef.current = null;
+    }
+    if (isSendingRef.current) {
+      isSendingRef.current = false;
+      setIsSendingMessage(false);
+    }
+  }, [stopTypingAnimation]);
 
-  const appendCompletedAIMessage = useCallback(
-    (text) => {
-      const chatId = currentSessionIdRef.current;
-      const id = makeId('ai');
-      setMessages((prev) => {
-        const next = [
-          ...prev,
-          {
-            id,
+  const beginLiveTurn = useCallback(() => {
+    abortActiveChat();
+    const chatId = currentSessionIdRef.current;
+    return {
+      chatId,
+      userMsgId: makeId('live-user'),
+      aiMsgId: makeId('live-ai')
+    };
+  }, [abortActiveChat]);
+
+  const updateLiveTurnCaptions = useCallback((turnToken, { userText = '', aiText = '' } = {}) => {
+    if (!turnToken) return;
+    const uText = String(userText || '').trim();
+    const aText = String(aiText || '').trim();
+    if (!uText && !aText) return;
+
+    let chatId = turnToken.chatId || currentSessionIdRef.current;
+    if (!chatId) {
+      chatId = ensureRecentChatForPrompt(uText || aText);
+      turnToken.chatId = chatId;
+    }
+    if (currentSessionIdRef.current !== chatId) return;
+
+    setMessages((prev) => {
+      const next = [...prev];
+      if (uText) {
+        const uIdx = next.findIndex((m) => m.id === turnToken.userMsgId);
+        if (uIdx >= 0) next[uIdx] = { ...next[uIdx], content: uText };
+        else next.push({ id: turnToken.userMsgId, role: 'user', content: uText });
+      }
+      if (aText) {
+        const aIdx = next.findIndex((m) => m.id === turnToken.aiMsgId);
+        const aiObj = {
+          id: turnToken.aiMsgId,
+          role: 'assistant',
+          content: aText,
+          fullContent: aText,
+          isLoading: false,
+          isTyping: true,
+          isCutOff: false,
+          isContinuing: false,
+          continueRetry: false,
+          isError: false
+        };
+        if (aIdx >= 0) next[aIdx] = aiObj;
+        else next.push(aiObj);
+      }
+      return next;
+    });
+  }, [ensureRecentChatForPrompt]);
+
+  const finalizeLiveTurn = useCallback(
+    (turnToken, { userText = '', aiText = '', interrupted = false, lang = null } = {}) => {
+      if (!turnToken) return;
+      const uText = String(userText || '').trim();
+      const cleanedAi = cleanTeluguOutput(String(aiText || '').trim(), 'live');
+      const finalAi = interrupted && cleanedAi ? `${cleanedAi}...` : cleanedAi;
+
+      if (!uText && !finalAi) {
+        // Empty/aborted noise turn -> remove any placeholder bubbles
+        setMessages((prev) => prev.filter((m) => m.id !== turnToken.userMsgId && m.id !== turnToken.aiMsgId));
+        return;
+      }
+
+      if (lang) currentLanguageRef.current = lang;
+      let chatId = turnToken.chatId || currentSessionIdRef.current;
+      if (!chatId) {
+        chatId = ensureRecentChatForPrompt(uText || finalAi);
+        turnToken.chatId = chatId;
+      }
+
+      if (uText && finalAi) {
+        conversationHistoryRef.current.push({ role: 'user', content: uText });
+        conversationHistoryRef.current.push({ role: 'assistant', content: finalAi });
+        conversationHistoryRef.current = manageConversationHistory(conversationHistoryRef.current, 8);
+      } else if (uText && !interrupted) {
+        conversationHistoryRef.current.push({ role: 'user', content: uText });
+        conversationHistoryRef.current = manageConversationHistory(conversationHistoryRef.current, 8);
+      }
+
+      const updateTarget = (list) => {
+        const next = [...list];
+        if (uText) {
+          const uIdx = next.findIndex((m) => m.id === turnToken.userMsgId);
+          if (uIdx >= 0) next[uIdx] = { ...next[uIdx], content: uText };
+          else next.push({ id: turnToken.userMsgId, role: 'user', content: uText });
+        }
+        if (finalAi) {
+          const aIdx = next.findIndex((m) => m.id === turnToken.aiMsgId);
+          const aiObj = {
+            id: turnToken.aiMsgId,
             role: 'assistant',
-            content: text,
-            fullContent: text,
+            content: finalAi,
+            fullContent: finalAi,
             isLoading: false,
             isTyping: false,
             isCutOff: false,
             isContinuing: false,
             continueRetry: false,
             isError: false
-          }
-        ];
-        syncSavedSession(chatId, next, conversationHistoryRef.current);
+          };
+          if (aIdx >= 0) next[aIdx] = aiObj;
+          else next.push(aiObj);
+        }
         return next;
-      });
-      return id;
+      };
+
+      if (currentSessionIdRef.current === chatId) {
+        setMessages((prev) => {
+          const next = updateTarget(prev);
+          syncSavedSession(chatId, next, conversationHistoryRef.current);
+          return next;
+        });
+      } else {
+        const saved = savedSessionsRef.current.get(chatId);
+        if (saved) {
+          savedSessionsRef.current.set(chatId, {
+            ...saved,
+            messages: updateTarget(saved.messages),
+            history: [...conversationHistoryRef.current]
+          });
+        }
+      }
     },
-    [syncSavedSession]
+    [ensureRecentChatForPrompt, syncSavedSession]
   );
 
   const animateAIReplyReveal = useCallback(
@@ -308,25 +406,12 @@ export function useChatSession({ showErrorToast, ensurePlaybackUnlocked }) {
         const complexity = classifyPromptComplexity(text);
         const isDeep = complexity.isDeep;
         const isHowTo = complexity.isHowTo;
-        const deepNotes = [];
-        if (isDeep) {
-          deepNotes.push(
-            `[CRITICAL LOGIC & PUZZLE CHECK]\n1. Re-read every premise literally for wordplay, trick constraints, or impossible setups.\n2. Test your answer against every condition before writing it.\n3. Verify all arithmetic and state uncertainty if any fact is unverified.`
-          );
-        }
-        if (isHowTo) {
-          deepNotes.push(
-            `[HOW-TO & RECIPE STEP VERIFICATION]\n1. Check real-world step dependency order (prep -> cook -> finish) and ensure NO critical step or ingredient is skipped.\n2. Check practical culinary/technical accuracy (soaking times, heat settings, marination, pan prep — spread dosa batter with the back of a ladle in concentric spirals rather than swirling the pan, liquid ratios, drain steps, low-flame/tawa dum).\n3. Use numbered sequential steps (1., 2., 3.) with real action headings — NEVER print literal placeholder text like "Bold Lead-in" or mix Telugu+English letters in one word.`
-          );
-        }
-        const deepGuard = deepNotes.length ? `\n\n${deepNotes.join('\n\n')}` : '';
-        const combinedSystem = `${SYSTEM_PROMPT}\n\n${getLangDirective(currentLanguageRef.current)}${deepGuard}`;
 
         const data = await sendChatCompletion({
           messages: conversationHistoryRef.current.slice(-6),
-          combinedSystem,
           isDeep,
           isHowTo,
+          language: currentLanguageRef.current,
           signal: controller.signal
         });
 
@@ -440,8 +525,10 @@ export function useChatSession({ showErrorToast, ensurePlaybackUnlocked }) {
     greetingVariant,
     conversationHistoryRef,
     currentLanguageRef,
-    appendUserMessage,
-    appendCompletedAIMessage,
+    abortActiveChat,
+    beginLiveTurn,
+    updateLiveTurnCaptions,
+    finalizeLiveTurn,
     startNewChat,
     selectRecentChat,
     sendMessage,

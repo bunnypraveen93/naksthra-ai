@@ -1,6 +1,4 @@
 import { API_ENDPOINTS } from '../config/endpoints';
-import { SYSTEM_PROMPT, getFewShotExamples } from '../config/prompts';
-import { getLangDirective } from '../utils/language';
 import { cleanTeluguOutput } from '../utils/textCleaners';
 import { getClientMeta } from './analytics';
 import {
@@ -12,20 +10,21 @@ import {
 
 export async function sendChatCompletion({
   messages,
-  combinedSystem,
   isDeep,
   isHowTo,
+  language,
   signal
 }) {
-  await Promise.race([warmNakshatraLocation(), new Promise((r) => setTimeout(r, 350))]);
+  await Promise.race([warmNakshatraLocation(), new Promise((r) => setTimeout(r, 250))]);
 
   const response = await fetch(API_ENDPOINTS.GROQ_CHAT, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     signal,
     body: JSON.stringify({
-      model: 'openai/gpt-oss-120b',
+      model: 'auto',
       mode: 'chat',
+      language: language || null,
       reasoning_effort: isDeep ? 'high' : 'medium',
       temperature: isDeep ? 0.15 : isHowTo ? 0.2 : 0.4,
       max_tokens: isDeep || isHowTo ? 2400 : 1800,
@@ -33,7 +32,7 @@ export async function sendChatCompletion({
       location: getClientLocationPayload(),
       timezone: getClientTimezone(),
       client_meta: getClientMeta('/chat.html'),
-      messages: [{ role: 'system', content: combinedSystem }, ...messages]
+      messages
     })
   });
 
@@ -49,12 +48,15 @@ export async function continueChatCompletion({ historySlice, currentReplyText, c
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({
-      model: 'openai/gpt-oss-120b',
+      model: 'auto',
       mode: 'chat',
+      language: currentLanguage || null,
       max_tokens: 2000,
+      city: nakshatraClientLocation.city || null,
+      location: getClientLocationPayload(),
+      timezone: getClientTimezone(),
       client_meta: getClientMeta('/chat.html'),
       messages: [
-        { role: 'system', content: `${SYSTEM_PROMPT}\n\n${getLangDirective(currentLanguage)}` },
         ...historySlice,
         { role: 'assistant', content: currentReplyText },
         { role: 'user', content: 'Continue exactly where you stopped using the same clean headings and bullets. Do not repeat.' }
@@ -63,14 +65,14 @@ export async function continueChatCompletion({ historySlice, currentReplyText, c
   });
   if (!res.ok) throw new Error(`HTTP ${res.status}`);
   const data = await res.json();
-  return cleanTeluguOutput(data.response || data.reply || data.choices?.[0]?.message?.content || '');
+  return cleanTeluguOutput(data.response || data.reply || data.choices?.[0]?.message?.content || '', 'chat');
 }
 
 export async function callLiveChatModel(
   model,
   effort,
   maxTokens,
-  systemPrompt,
+  _systemPrompt,
   historyMsgs,
   signal,
   turnLang,
@@ -82,10 +84,10 @@ export async function callLiveChatModel(
     headers: { 'Content-Type': 'application/json' },
     signal,
     body: JSON.stringify({
-      model,
+      model: model || 'auto',
       mode: 'live',
       reasoning_effort: effort,
-      temperature: 0.72,
+      temperature: 0.65,
       max_tokens: maxTokens,
       language: turnLang,
       prev_language: prevLang || turnLang,
@@ -100,7 +102,7 @@ export async function callLiveChatModel(
         : null,
       timezone: getClientTimezone(),
       client_meta: getClientMeta('/chat.html#live'),
-      messages: [{ role: 'system', content: systemPrompt }, ...getFewShotExamples(turnLang, 'live'), ...historyMsgs]
+      messages: historyMsgs
     })
   });
   if (!res.ok) {
@@ -108,14 +110,14 @@ export async function callLiveChatModel(
     throw new Error(errBody?.error || `HTTP ${res.status}`);
   }
   const data = await res.json();
-  return cleanTeluguOutput(data.response || data.choices?.[0]?.message?.content || '');
+  return cleanTeluguOutput(data.response || data.choices?.[0]?.message?.content || '', 'live');
 }
 
 export async function streamLiveChatModel(
   model,
   effort,
   maxTokens,
-  systemPrompt,
+  _systemPrompt,
   historyMsgs,
   signal,
   turnLang,
@@ -128,11 +130,11 @@ export async function streamLiveChatModel(
     headers: { 'Content-Type': 'application/json' },
     signal,
     body: JSON.stringify({
-      model,
+      model: model || 'auto',
       mode: 'live',
       stream: true,
       reasoning_effort: effort,
-      temperature: 0.72,
+      temperature: 0.65,
       max_tokens: maxTokens,
       language: turnLang,
       prev_language: prevLang || turnLang,
@@ -147,52 +149,89 @@ export async function streamLiveChatModel(
         : null,
       timezone: getClientTimezone(),
       client_meta: getClientMeta('/chat.html#live'),
-      messages: [{ role: 'system', content: systemPrompt }, ...getFewShotExamples(turnLang, 'live'), ...historyMsgs]
+      messages: historyMsgs
     })
   });
   if (!res.ok) throw new Error(`HTTP ${res.status}`);
   const contentType = (res.headers.get('content-type') || '').toLowerCase();
   if (contentType.includes('application/json') || !res.body) {
     const jsonData = await res.json().catch(() => null);
-    const full = cleanTeluguOutput(jsonData?.response || jsonData?.choices?.[0]?.message?.content || '');
+    const full = cleanTeluguOutput(jsonData?.response || jsonData?.choices?.[0]?.message?.content || '', 'live');
     if (full) onDelta(full);
     return full;
   }
+
   const reader = res.body.getReader();
   const dec = new TextDecoder();
   let acc = '';
   let carry = '';
   let inThink = false;
+  let thinkTail = '';
+
+  const stripThink = (delta) => {
+    let input = thinkTail + delta;
+    thinkTail = '';
+    let out = '';
+    while (input.length > 0) {
+      if (inThink) {
+        const endIdx = input.indexOf('</think>');
+        if (endIdx >= 0) {
+          inThink = false;
+          input = input.slice(endIdx + 8);
+        } else {
+          thinkTail = input.slice(-7);
+          input = '';
+        }
+      } else {
+        const startIdx = input.indexOf('<think>');
+        if (startIdx >= 0) {
+          out += input.slice(0, startIdx);
+          inThink = true;
+          input = input.slice(startIdx + 7);
+        } else {
+          const partialIdx = input.lastIndexOf('<');
+          if (partialIdx >= 0 && input.length - partialIdx < 7 && '<think>'.startsWith(input.slice(partialIdx))) {
+            out += input.slice(0, partialIdx);
+            thinkTail = input.slice(partialIdx);
+          } else {
+            out += input;
+          }
+          input = '';
+        }
+      }
+    }
+    return out;
+  };
+
+  const processLine = (ln) => {
+    const s = ln.trim();
+    if (!s.startsWith('data:')) return;
+    const p = s.slice(5).trim();
+    if (p === '[DONE]') return;
+    try {
+      const raw = JSON.parse(p).choices?.[0]?.delta?.content || '';
+      if (!raw) return;
+      const d = stripThink(raw);
+      if (d) {
+        acc += d;
+        onDelta(d);
+      }
+    } catch {}
+  };
+
   while (true) {
     const { done, value } = await reader.read();
     if (done) break;
     carry += dec.decode(value, { stream: true });
     const lines = carry.split('\n');
-    carry = lines.pop();
-    for (const ln of lines) {
-      const s = ln.trim();
-      if (!s.startsWith('data:')) continue;
-      const p = s.slice(5).trim();
-      if (p === '[DONE]') continue;
-      try {
-        let d = JSON.parse(p).choices?.[0]?.delta?.content || '';
-        if (!d) continue;
-        if (d.includes('<think>')) {
-          inThink = true;
-          d = d.split('<think>')[0];
-        }
-        if (inThink) {
-          if (d.includes('</think>')) {
-            inThink = false;
-            d = d.split('</think>').slice(1).join('');
-          } else continue;
-        }
-        if (d) {
-          acc += d;
-          onDelta(d);
-        }
-      } catch {}
-    }
+    carry = lines.pop() || '';
+    for (const ln of lines) processLine(ln);
   }
-  return cleanTeluguOutput(acc);
+  if (carry.trim()) processLine(carry);
+  if (!inThink && thinkTail) {
+    acc += thinkTail;
+    onDelta(thinkTail);
+  }
+
+  return cleanTeluguOutput(acc, 'live');
 }

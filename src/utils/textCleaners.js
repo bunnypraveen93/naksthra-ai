@@ -7,17 +7,21 @@ export function escapeHtmlPlain(str) {
     .replace(/'/g, '&#39;');
 }
 
-export function cleanTeluguOutput(text) {
+export function cleanTeluguOutput(text, mode = 'chat') {
   if (!text || typeof text !== 'string') return text;
+  const teL = '(?<![\\u0C00-\\u0C7F\\w])';
+  const teR = '(?![\\u0C00-\\u0C7F\\w])';
+
   return text
-    .split(/(```[\s\S]*?```)/g)
+    .split(/(```[\s\S]*?```|`[^`\n]+`)/g)
     .map((part) => {
-      if (part.startsWith('```')) return part;
+      if (part.startsWith('```') || part.startsWith('`')) return part;
       let t = part.replace(/<think>[\s\S]*?<\/think>/gi, '');
       t = t.replace(/^(నక్షత్ర\s*(AI)?|Nakshatra\s*(AI)?|Assistant|AI|Bot)\s*[:：\-–]\s*/i, '');
       t = t.replace(/నేను\s*మీకు\s*ఎలా\s*సహాయపడగలను\??/gu, 'చెప్పండి, ఏంటి విశేషాలు?');
       t = t.replace(/\bI am doing well,\s*how are you\??/gi, "Hey! I'm doing great, how's it going?");
       t = t.replace(/\bHow can I help you\??/gi, "What's on your mind?");
+      t = t.replace(/^\s*నేను\s+తెలుగు\s+మాత్రమే\s+మాట్లాడగలను[.!\s]*$/giu, "Sure thing! Let's talk in English.");
       t = t.replace(/గhee/giu, 'నెయ్యి');
       t = t.replace(/వెన్న\s*\(\s*గీ\s*\)/gu, 'నెయ్యి');
       t = t.replace(/దహి\s*\(\s*నెయ్యి\s*\)/gu, 'పెరుగు లేదా నెయ్యి');
@@ -30,7 +34,16 @@ export function cleanTeluguOutput(text) {
       t = t.replace(/[“"]?(?:దంప్|దుమ్|డంప్)[”"]?/gu, 'దమ్');
       t = t.replace(/(\d+\s*నిమిషాలు\s*)మరిగించండి(?=\s*(?:[.,\n]|$))/gu, '$1పక్కన ఉంచండి');
       t = t.replace(/\s*\((?:సుమారు\s*)?\d+\s*W\)/giu, '');
+      t = t.replace(new RegExp(`${teL}(చెప్పండి|చెప్పు|వింటున్నాను|బాగున్నాను|హలో|హాయ్)\\s*[,.]*\\s*(హా|హ|మరి|సరే)?\\s*[,.]*\\s*\\1${teR}`, 'giu'), '$1');
+      t = t.replace(new RegExp(`${teL}చెప్పు\\s+రా${teR}`, 'giu'), 'చెప్పండి');
+      t = t.replace(new RegExp(`${teL}(చెప్పం|చూడం|చేయం|మాట్లాడం|రెం|తీసుకోం|వినం)డీ[\\u0C00-\\u0C7F]*`, 'gu'), '$1డి');
+      t = t.replace(new RegExp(`${teL}ఏంటీ${teR}`, 'gu'), 'ఏంటి');
+      t = t.replace(new RegExp(`${teL}ఎలాగండీ${teR}`, 'gu'), 'ఎలాగండి');
       t = t.replace(/([\u0C3E-\u0C4C])\1+/gu, '$1').replace(/[\u0400-\u04FF\u4E00-\u9FFF\u0600-\u06FF]/g, '');
+      if (mode === 'live') {
+        t = t.replace(/(^|\s)(aaa+|ooo+|uhh+|umm+|errr+)\b[,:\s]*/gi, '$1');
+      }
+      t = t.replace(/\.{4,}/g, '...');
       return t;
     })
     .join('')
@@ -38,11 +51,13 @@ export function cleanTeluguOutput(text) {
 }
 
 export function sanitizeForSpeech(text) {
-  let s = cleanTeluguOutput(text || '');
+  let s = cleanTeluguOutput(text || '', 'live');
   if (!s) return '';
   const isTeluguText = /[\u0C00-\u0C7F]/.test(s);
   s = s
     .replace(/```[\s\S]*?```/g, ' ')
+    .replace(/`([^`\n]+)`/g, '$1')
+    .replace(/\[([^\]]+)\]\(https?:\/\/[^)]+\)/gi, '$1')
     .replace(/https?:\/\/\S+/gi, '')
     .replace(/[\u{1F300}-\u{1FAFF}\u{2600}-\u{27BF}]/gu, ' ')
     .replace(/\[\d+\]/g, ' ')
@@ -51,11 +66,13 @@ export function sanitizeForSpeech(text) {
     .replace(/₹\s*(\d[\d,]*(?:\.\d+)?)/g, isTeluguText ? '$1 రూపాయలు' : '$1 rupees')
     .replace(/\bRs\.?\s*(\d[\d,]*(?:\.\d+)?)/gi, isTeluguText ? '$1 రూపాయలు' : '$1 rupees')
     .replace(/\$\s*(\d[\d,]*(?:\.\d+)?)/g, isTeluguText ? '$1 డాలర్లు' : '$1 dollars')
-    .replace(/(\d+(?:\.\d+)?)\s*%/g, '$1 percent')
-    .replace(/\s*&\s*/g, ' and ')
+    .replace(/(\d+(?:\.\d+)?)\s*%/g, isTeluguText ? '$1 శాతం' : '$1 percent')
+    .replace(/\s*&\s*/g, isTeluguText ? ' మరియు ' : ' and ')
+    .replace(/^\s*[-*+]\s+/gm, '')
     .replace(/[*_#`~>|]/g, ' ')
     .replace(/\(([^()]{1,60})\)/g, ', $1, ')
     .replace(/\s*[—–]\s*/g, ', ')
+    .replace(/([.!?।])\s*\r?\n+/g, '$1 ')
     .replace(/\r?\n+/g, '. ')
     .replace(/\.{4,}/g, '...')
     .replace(/\s+([.,!?])/g, '$1')
@@ -64,26 +81,52 @@ export function sanitizeForSpeech(text) {
   return s;
 }
 
-export function splitSpeechChunks(cleanText) {
+export function splitSpeechChunks(cleanText, maxChunkLen = 450) {
   const txt = String(cleanText || '').trim();
-  if (!txt || txt.length <= 190) return txt ? [txt] : [];
-  const rawParts = txt
+  if (!txt) return [];
+  if (txt.length <= maxChunkLen) return [txt];
+
+  const sentences = txt
     .replace(/([.!?।])\s+/g, '$1\n')
     .split('\n')
     .map((p) => p.trim())
     .filter(Boolean);
-  if (rawParts.length <= 1) return [txt];
-  const merged = [];
-  for (const part of rawParts) {
-    if (merged.length > 0 && (merged[merged.length - 1].length < 48 || part.length < 32)) {
-      merged[merged.length - 1] += ' ' + part;
-    } else if (merged.length >= 2) {
-      merged[merged.length - 1] += ' ' + part;
+
+  const chunks = [];
+  let current = '';
+
+  const pushOversized = (segment) => {
+    let rem = segment.trim();
+    while (rem.length > maxChunkLen) {
+      let cut = rem.lastIndexOf(',', maxChunkLen);
+      if (cut < Math.floor(maxChunkLen * 0.45)) cut = rem.lastIndexOf(' ', maxChunkLen);
+      if (cut < 20) cut = maxChunkLen;
+      chunks.push(rem.slice(0, cut + 1).trim());
+      rem = rem.slice(cut + 1).trim();
+    }
+    if (rem) current = rem;
+  };
+
+  for (const s of sentences) {
+    if (s.length > maxChunkLen) {
+      if (current) {
+        chunks.push(current);
+        current = '';
+      }
+      pushOversized(s);
+      continue;
+    }
+    if (!current) {
+      current = s;
+    } else if (current.length + 1 + s.length <= maxChunkLen) {
+      current += ' ' + s;
     } else {
-      merged.push(part);
+      chunks.push(current);
+      current = s;
     }
   }
-  return merged.length ? merged : [txt];
+  if (current) chunks.push(current);
+  return chunks.length ? chunks : [txt];
 }
 
 export function manageConversationHistory(history, maxTurns = 8) {
@@ -96,7 +139,11 @@ export function isReplyCutOff(text) {
   if (t.endsWith('```')) return false;
   const lastLine = (t.split('\n').pop() || '').trim();
   if (/^(#{1,6}\s|-{3,}|\|)/.test(lastLine)) return false;
-  return !/[.?!।…]$/.test(t.replace(/[*_`"' )\]>]+$/g, ''));
+  const stripped = t
+    .replace(/[\u{1F300}-\u{1FAFF}\u{2600}-\u{27BF}\s]+$/gu, '')
+    .replace(/[*_`"' )\]>]+$/g, '');
+  if (!stripped) return false;
+  return !/[.?!।…]$/.test(stripped);
 }
 
 export function classifyPromptComplexity(text) {

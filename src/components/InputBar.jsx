@@ -11,7 +11,11 @@ export const InputBar = forwardRef(function InputBar(
   const adjustHeight = useCallback(() => {
     const el = textareaRef.current;
     if (!el) return;
-    el.style.height = '26px';
+    if (!el.value) {
+      el.style.height = '28px';
+      return;
+    }
+    el.style.height = '28px';
     if (el.scrollHeight > 32) {
       el.style.height = Math.min(el.scrollHeight, 140) + 'px';
     }
@@ -34,9 +38,9 @@ export const InputBar = forwardRef(function InputBar(
         requestAnimationFrame(() => {
           const el = textareaRef.current;
           if (el) {
-            el.focus();
             const len = el.value.length;
             el.setSelectionRange(len, len);
+            el.scrollTop = el.scrollHeight;
           }
         });
         return true;
@@ -52,23 +56,25 @@ export const InputBar = forwardRef(function InputBar(
   );
 
   const hasText = value.trim().length > 0;
-  const showSend = isChatActive || hasText;
+  const showSend = hasText;
 
   const submitCurrent = useCallback(async () => {
     const trimmed = value.trim();
     if (!trimmed) {
       textareaRef.current?.focus();
-      return;
+      return false;
     }
-    if (isSendingMessage) return;
+    if (isSendingMessage) return false;
     setValue('');
     await onSendMessage(trimmed);
+    return true;
   }, [isSendingMessage, onSendMessage, value]);
 
   const handleKeyDown = useCallback(
     (e) => {
       if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
         e.preventDefault();
+        if (isSendingMessage || !value.trim()) return;
         plainEnterClearRef.current = true;
         requestAnimationFrame(() => {
           plainEnterClearRef.current = false;
@@ -76,7 +82,7 @@ export const InputBar = forwardRef(function InputBar(
         submitCurrent();
       }
     },
-    [submitCurrent]
+    [isSendingMessage, submitCurrent, value]
   );
 
   const handleInputChange = useCallback((e) => {
@@ -91,12 +97,12 @@ export const InputBar = forwardRef(function InputBar(
   }, []);
 
   const handlePrimaryAction = useCallback(() => {
-    if (isChatActive || hasText) {
+    if (hasText) {
       submitCurrent();
     } else {
       onOpenLiveMode();
     }
-  }, [hasText, isChatActive, onOpenLiveMode, submitCurrent]);
+  }, [hasText, onOpenLiveMode, submitCurrent]);
 
   const placeholder =
     dictationState === 'listening'
@@ -169,7 +175,7 @@ export const InputBar = forwardRef(function InputBar(
             className={hasText ? 'send-btn typing' : 'send-btn'}
             id="sendBtn"
             data-mode={showSend ? 'send' : 'live'}
-            disabled={isSendingMessage}
+            disabled={hasText && isSendingMessage}
             onClick={handlePrimaryAction}
             title={showSend ? 'Send Message' : 'Live Voice Mode'}
             aria-label={showSend ? 'Send Message' : 'Live Voice Mode'}

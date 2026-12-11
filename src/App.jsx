@@ -7,30 +7,25 @@ import { Toast } from './components/Toast';
 import { TopBar } from './components/TopBar';
 import { useChatSession } from './hooks/useChatSession';
 import { useLiveMode } from './hooks/useLiveMode';
+import { useMessageTTS } from './hooks/useMessageTTS';
 import { useToast } from './hooks/useToast';
 import { useVoiceDictation } from './hooks/useVoiceDictation';
-import { warmNakshatraLocation } from './services/locationService';
 import { startAnalyticsPageSession } from './services/analytics';
+import { warmNakshatraLocation } from './services/locationService';
 import { detectLanguage } from './utils/language';
 
 export function App() {
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const inputBarRef = useRef(null);
-  const liveBridgeRef = useRef({
-    isLiveActiveRef: { current: false },
-    closeLiveMode: () => {},
-    ensurePlaybackUnlocked: () => {}
-  });
+  const appShellRef = useRef(null);
+  const liveActiveProxyRef = useRef(false);
+  const closeLiveProxyRef = useRef(() => {});
 
   const { toast, showErrorToast } = useToast();
 
   useEffect(() => {
     warmNakshatraLocation();
     return startAnalyticsPageSession('/chat.html');
-  }, []);
-
-  const ensurePlaybackUnlockedProxy = useCallback(() => {
-    liveBridgeRef.current.ensurePlaybackUnlocked();
   }, []);
 
   const {
@@ -42,16 +37,19 @@ export function App() {
     greetingVariant,
     conversationHistoryRef,
     currentLanguageRef,
-    appendUserMessage,
-    appendCompletedAIMessage,
+    beginLiveTurn,
+    updateLiveTurnCaptions,
+    finalizeLiveTurn,
     startNewChat,
     selectRecentChat,
     sendMessage,
     continueMessage
   } = useChatSession({
     showErrorToast,
-    ensurePlaybackUnlocked: ensurePlaybackUnlockedProxy
+    ensurePlaybackUnlocked: () => {}
   });
+
+  const { speakingMsgId, toggleSpeakMessage, stopSpeaking } = useMessageTTS({ currentLanguageRef });
 
   useEffect(() => {
     document.body.classList.toggle('chat-active', isChatActive);
@@ -69,97 +67,140 @@ export function App() {
     [currentLanguageRef]
   );
 
+  const stableCloseLive = useCallback(() => {
+    closeLiveProxyRef.current?.();
+  }, []);
+
   const { dictationState, toggleVoiceDictation, cancelVoiceDictation } = useVoiceDictation({
     currentLanguageRef,
     showErrorToast,
     onTranscript: handleDictatedTranscript,
-    isLiveActiveRef: liveBridgeRef.current.isLiveActiveRef,
-    closeLiveMode: () => liveBridgeRef.current.closeLiveMode()
+    isLiveActiveRef: liveActiveProxyRef,
+    closeLiveMode: stableCloseLive
   });
+
+  const handleBeforeLiveOpen = useCallback(() => {
+    cancelVoiceDictation();
+    stopSpeaking();
+  }, [cancelVoiceDictation, stopSpeaking]);
 
   const live = useLiveMode({
     conversationHistoryRef,
     currentLanguageRef,
-    appendUserMessage,
-    appendCompletedAIMessage,
+    beginLiveTurn,
+    updateLiveTurnCaptions,
+    finalizeLiveTurn,
     showErrorToast,
-    onBeforeOpen: cancelVoiceDictation
+    onBeforeOpen: handleBeforeLiveOpen
   });
 
-  liveBridgeRef.current.isLiveActiveRef = live.isLiveActiveRef;
-  liveBridgeRef.current.closeLiveMode = live.closeLiveMode;
-  liveBridgeRef.current.ensurePlaybackUnlocked = live.ensurePlaybackUnlocked;
+  useEffect(() => {
+    liveActiveProxyRef.current = live.isLiveActive;
+  }, [live.isLiveActive]);
+
+  useEffect(() => {
+    closeLiveProxyRef.current = live.closeLiveMode;
+  }, [live.closeLiveMode]);
+
+  useEffect(() => {
+    if (appShellRef.current) {
+      appShellRef.current.inert = live.isLiveActive;
+    }
+  }, [live.isLiveActive]);
 
   const handleSendMessage = useCallback(
     async (text) => {
       cancelVoiceDictation();
+      stopSpeaking();
       await sendMessage(text);
     },
-    [cancelVoiceDictation, sendMessage]
+    [cancelVoiceDictation, sendMessage, stopSpeaking]
   );
 
   const handleNewChat = useCallback(() => {
     cancelVoiceDictation();
+    stopSpeaking();
+    live.closeLiveMode();
     startNewChat();
     inputBarRef.current?.clear();
     setSidebarOpen(false);
-  }, [cancelVoiceDictation, startNewChat]);
+  }, [cancelVoiceDictation, live, startNewChat, stopSpeaking]);
 
   const handleSelectRecent = useCallback(
     (chatId) => {
       cancelVoiceDictation();
+      stopSpeaking();
+      live.closeLiveMode();
       selectRecentChat(chatId);
       setSidebarOpen(false);
     },
-    [cancelVoiceDictation, selectRecentChat]
+    [cancelVoiceDictation, live, selectRecentChat, stopSpeaking]
   );
 
   return (
-    <div className="app-shell">
-      <Toast message={toast.message} visible={toast.visible} />
+    <>
+      <div ref={appShellRef} className="app-shell">
+        <Toast message={toast.message} visible={toast.visible} />
 
-      <TopBar onToggleMenu={() => setSidebarOpen((o) => !o)} onNewChat={handleNewChat} />
+        <TopBar onToggleMenu={() => setSidebarOpen((o) => !o)} onNewChat={handleNewChat} />
 
-      <Sidebar
-        isOpen={sidebarOpen}
-        onClose={() => setSidebarOpen(false)}
-        onNewChat={handleNewChat}
-        recentChats={recentChats}
-        activeChatId={activeChatId}
-        onSelectChat={handleSelectRecent}
-      />
+        <Sidebar
+          isOpen={sidebarOpen}
+          onClose={() => setSidebarOpen(false)}
+          onNewChat={handleNewChat}
+          recentChats={recentChats}
+          activeChatId={activeChatId}
+          onSelectChat={handleSelectRecent}
+        />
 
-      <ChatContainer
-        isChatActive={isChatActive}
-        greetingVariant={greetingVariant}
-        messages={messages}
-        currentLanguageRef={currentLanguageRef}
-        onContinue={continueMessage}
-      />
+        <ChatContainer
+          isChatActive={isChatActive}
+          greetingVariant={greetingVariant}
+          messages={messages}
+          speakingMsgId={speakingMsgId}
+          onToggleSpeak={toggleSpeakMessage}
+          onContinue={continueMessage}
+        />
 
-      <InputBar
-        ref={inputBarRef}
-        isChatActive={isChatActive}
-        isSendingMessage={isSendingMessage}
-        dictationState={dictationState}
-        onToggleDictation={toggleVoiceDictation}
-        onSendMessage={handleSendMessage}
-        onOpenLiveMode={live.openLiveMode}
-      />
+        <InputBar
+          ref={inputBarRef}
+          isChatActive={isChatActive}
+          isSendingMessage={isSendingMessage}
+          dictationState={dictationState}
+          onToggleDictation={toggleVoiceDictation}
+          onSendMessage={handleSendMessage}
+          onOpenLiveMode={live.openLiveMode}
+        />
+      </div>
 
       <LiveModeOverlay
         isLiveActive={live.isLiveActive}
         liveState={live.liveState}
         liveStatusText={live.liveStatusText}
-        liveTranscript={live.liveTranscript}
+        userCaption={live.userCaption}
+        aiCaption={live.aiCaption}
         tapBlink={live.tapBlink}
+        liveEngine={live.liveEngine}
+        liveVoice={live.liveVoice}
+        liveLangMode={live.liveLangMode}
+        isMuted={live.isMuted}
+        chimesEnabled={live.chimesEnabled}
+        audioBlocked={live.audioBlocked}
+        micError={live.micError}
         liveOrbGlowRef={live.liveOrbGlowRef}
-        livePlayerRef={live.livePlayerRef}
+        liveMicRingRef={live.liveMicRingRef}
         onClose={live.closeLiveMode}
         onOrbTap={live.handleOrbTap}
         onInterrupt={live.interruptAI}
+        onToggleMute={live.toggleMute}
+        onToggleChimes={live.toggleChimes}
+        onCycleLangMode={live.cycleLiveLangMode}
+        onCycleVoice={live.cycleLiveVoice}
+        onToggleEngine={live.toggleLiveEngine}
+        onResumeAudio={live.resumeBlockedAudio}
+        onRetryMic={live.retryMic}
       />
-    </div>
+    </>
   );
 }
 

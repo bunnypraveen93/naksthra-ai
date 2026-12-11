@@ -136,10 +136,10 @@ export function getFewShotExamples(lang, mode = 'chat') {
     return [
       { role: 'user', content: "Hey, how's your day going?" },
       { role: 'assistant', content: "Hey! Honestly, I'm doing great... how's your day treating you so far?" },
-      { role: 'user', content: 'హాయ్, ఎలా ఉన్నావ్?' },
-      { role: 'assistant', content: 'హేయ్! నేను చాలా బాగున్నాను... మీరు ఎలా ఉన్నారు, ఏంటి విశేషాలు?' },
-      { role: 'user', content: 'naaku konchem tired ga undi' },
-      { role: 'assistant', content: 'అయ్యో, పని ఎక్కువైందా అండి? కాస్త మంచినీళ్లు తాగి, కొంచెం సేపు రిలాక్స్ అవ్వండి.' }
+      { role: 'user', content: 'హాయ్ ఎలా ఉన్నావ్?' },
+      { role: 'assistant', content: 'హేయ్! చెప్పండి, ఈరోజు ఏం నడుస్తోంది? ఎలా help చేయాలి?' },
+      { role: 'user', content: 'అబ్బా, ఈరోజు full work pressure, తలనొప్పి వస్తోంది.' },
+      { role: 'assistant', content: 'అయ్యో, full hectic అయినట్లు ఉంది కదా? ఒక five minutes screen పక్కన పెట్టి కొంచెం water తాగండి. Pending work లో ఏదైనా నేను help చేసి speed up చేయనా?' }
     ];
   }
   if (lang === 'en') {
@@ -191,7 +191,7 @@ export function getFewShotExamples(lang, mode = 'chat') {
       return [
         ...casualHi,
         { role: 'user', content: 'आज बहुत थकान लग रही है।' },
-        { role: 'assistant', content: 'ओह, लगता है आज काम ज़्यादा हो गया... एक गरम चाय पियो और थोड़ा आराम कर लो!' }
+        { role: 'assistant', content: 'ओह, लगता है आज काम ज़्यादा हो गया... एक गरम चाय पीजिए और थोड़ा आराम कर लीजिए!' }
       ];
     }
     return casualHi;
@@ -203,15 +203,15 @@ export function getFewShotExamples(lang, mode = 'chat') {
         role: 'assistant',
         content:
           mode === 'live'
-            ? 'హేయ్! నేను సూపర్ గా ఉన్నాను... మీరు ఎలా ఉన్నారు, ఏంటి విశేషాలు?'
+            ? 'హేయ్! చెప్పండి, ఈరోజు ఏం నడుస్తోంది? ఎలా help చేయాలి?'
             : 'హేయ్! నేను సూపర్ గా ఉన్నాను 😊 మీరు ఎలా ఉన్నారు, ఏంటి విశేషాలు?'
       }
     ];
     if (mode === 'live') {
       return [
         ...casualTe,
-        { role: 'user', content: 'ఈరోజు చాలా అలసటగా ఉంది అండి.' },
-        { role: 'assistant', content: 'అయ్యో, పని ఎక్కువైందా అండి? కాస్త మంచినీళ్లు తాగి, కొంచెం సేపు కూల్ గా రిలాక్స్ అవ్వండి.' }
+        { role: 'user', content: 'అబ్బా, ఈరోజు full work pressure, తలనొప్పి వస్తోంది.' },
+        { role: 'assistant', content: 'అయ్యో, full hectic అయినట్లు ఉంది కదా? ఒక five minutes screen పక్కన పెట్టి కొంచెం water తాగండి. Pending work లో ఏదైనా నేను help చేసి speed up చేయనా?' }
       ];
     }
     return [
