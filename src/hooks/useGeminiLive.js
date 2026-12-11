@@ -19,7 +19,7 @@ export function useGeminiLive({
   onCaptionsChange,
   onAudioBlockedChange,
   onMicErrorChange,
-  onFallbackToClassic,
+  onConnectionErrorChange,
   onOrbLevels
 }) {
   const engineRef = useRef(null);
@@ -75,8 +75,8 @@ export function useGeminiLive({
       const u = userTranscriptRef.current.trim();
       const a = aiTranscriptRef.current.trim();
       if (activeTurnRef.current && (u || a)) {
-        const sig = analyzeLanguageSignal(u || a, true, null, currentLanguageRef.current, langModeRef.current);
-        const resolvedLang = langModeRef.current === 'te' || langModeRef.current === 'en' ? langModeRef.current : (sig.lang || currentLanguageRef.current);
+        const sig = analyzeLanguageSignal(u || a, true, null, currentLanguageRef.current, 'auto');
+        const resolvedLang = sig.lang || currentLanguageRef.current;
         finalizeLiveTurn(activeTurnRef.current, {
           userText: u,
           aiText: a,
@@ -117,6 +117,7 @@ export function useGeminiLive({
       voiceRef.current = voiceName;
 
       onMicErrorChange?.('');
+      onConnectionErrorChange?.('');
       onAudioBlockedChange?.(false);
       onCaptionsChange?.({ user: '', ai: '' });
       onStateChange?.('connecting', 'Connecting...');
@@ -254,11 +255,15 @@ export function useGeminiLive({
           if (mySession !== sessionIdRef.current) return;
           onStateChange?.('reconnecting', 'Reconnecting...');
         },
-        onClose: ({ expected, fallbackClassic }) => {
+        onClose: ({ expected, code, reason }) => {
           if (mySession !== sessionIdRef.current || expected) return;
-          if (fallbackClassic) {
-            stop().then(() => onFallbackToClassic?.('Gemini Live connection lost. Switched to Classic mode.'));
-          }
+          const msg = reason
+            ? `Gemini Live disconnected (${code}: ${reason}).`
+            : 'Gemini Live connection lost. Tap retry to reconnect.';
+          stop().then(() => {
+            onConnectionErrorChange?.(msg);
+            onStateChange?.('error', 'Connection lost');
+          });
         }
       });
 
@@ -279,11 +284,8 @@ export function useGeminiLive({
       } catch (err) {
         if (mySession !== sessionIdRef.current) return false;
         await stop();
-        if (err?.fallbackClassic) {
-          onFallbackToClassic?.(err?.message || 'Using Classic Live mode.');
-        } else {
-          onStateChange?.('error', 'Connection failed');
-        }
+        onConnectionErrorChange?.(err?.message || 'Unable to connect to Gemini Live. Please retry.');
+        onStateChange?.('error', 'Connection failed');
         return false;
       }
     },
@@ -293,7 +295,7 @@ export function useGeminiLive({
       ensureTurnStarted,
       onAudioBlockedChange,
       onCaptionsChange,
-      onFallbackToClassic,
+      onConnectionErrorChange,
       onMicErrorChange,
       onOrbLevels,
       onStateChange,

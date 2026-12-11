@@ -7,6 +7,13 @@ export const InputBar = forwardRef(function InputBar(
   const [value, setValue] = useState('');
   const textareaRef = useRef(null);
   const plainEnterClearRef = useRef(false);
+  const plainEnterTimerRef = useRef(null);
+
+  useEffect(() => {
+    return () => {
+      if (plainEnterTimerRef.current) clearTimeout(plainEnterTimerRef.current);
+    };
+  }, []);
 
   const adjustHeight = useCallback(() => {
     const el = textareaRef.current;
@@ -66,6 +73,10 @@ export const InputBar = forwardRef(function InputBar(
     }
     if (isSendingMessage) return false;
     setValue('');
+    if (textareaRef.current) {
+      textareaRef.current.value = '';
+      textareaRef.current.style.height = '28px';
+    }
     await onSendMessage(trimmed);
     return true;
   }, [isSendingMessage, onSendMessage, value]);
@@ -74,11 +85,17 @@ export const InputBar = forwardRef(function InputBar(
     (e) => {
       if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
         e.preventDefault();
-        if (isSendingMessage || !value.trim()) return;
         plainEnterClearRef.current = true;
-        requestAnimationFrame(() => {
+        if (plainEnterTimerRef.current) clearTimeout(plainEnterTimerRef.current);
+        plainEnterTimerRef.current = setTimeout(() => {
           plainEnterClearRef.current = false;
-        });
+        }, 120);
+        if (!value.trim()) {
+          setValue('');
+          if (textareaRef.current) textareaRef.current.value = '';
+          return;
+        }
+        if (isSendingMessage) return;
         submitCurrent();
       }
     },
@@ -87,12 +104,18 @@ export const InputBar = forwardRef(function InputBar(
 
   const handleInputChange = useCallback((e) => {
     const nextVal = e.target.value;
-    if (plainEnterClearRef.current && nextVal === '\n') {
+    if (plainEnterClearRef.current) {
       plainEnterClearRef.current = false;
-      setValue('');
-      return;
+      if (plainEnterTimerRef.current) {
+        clearTimeout(plainEnterTimerRef.current);
+        plainEnterTimerRef.current = null;
+      }
+      if (/^[\r\n]+$/.test(nextVal) || nextVal.endsWith('\n') || nextVal.endsWith('\r')) {
+        e.target.value = '';
+        setValue('');
+        return;
+      }
     }
-    plainEnterClearRef.current = false;
     setValue(nextVal);
   }, []);
 

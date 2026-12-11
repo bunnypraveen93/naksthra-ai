@@ -178,12 +178,12 @@ export function App() {
         liveState={live.liveState}
         liveStatusText={live.liveStatusText}
         tapBlink={live.tapBlink}
-        liveEngine={live.liveEngine}
         liveVoice={live.liveVoice}
         isMuted={live.isMuted}
         chimesEnabled={live.chimesEnabled}
         audioBlocked={live.audioBlocked}
         micError={live.micError}
+        connectionError={live.connectionError}
         liveOrbGlowRef={live.liveOrbGlowRef}
         liveMicRingRef={live.liveMicRingRef}
         onClose={live.closeLiveMode}
@@ -194,6 +194,7 @@ export function App() {
         onCycleVoice={live.cycleLiveVoice}
         onResumeAudio={live.resumeBlockedAudio}
         onRetryMic={live.retryMic}
+        onRetryConnection={live.retryConnection}
       />
     </>
   );

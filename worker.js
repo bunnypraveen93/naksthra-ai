@@ -1568,7 +1568,7 @@ async function fetchCurrentNewsRSS(topic = "", newsLang = "en", rawQuery = "", o
     });
 
     const wikiPromise = fetchWikimediaNews(effectiveTopic, langKey, {
-      timeoutMs: Math.max(timeoutMs, 5500),
+      timeoutMs: timeoutMs < 4000 ? timeoutMs : Math.max(timeoutMs, 5500),
       maxItems: 3
     });
 
@@ -1630,14 +1630,42 @@ async function fetchCurrentNewsRSS(topic = "", newsLang = "en", rawQuery = "", o
  * Multi-layer Real-Time Data Router: Edge Cache -> Keyless Official APIs / Google+Wikipedia News -> Serper Fallback
  */
 async function resolveRealtimeContext(queryText, options = {}) {
-  const { mode = "chat", langCode = "en", env = {}, ctx = null, cf = null, clientCity = null, clientCoords = null, timezone = "Asia/Kolkata" } = options;
-  const intent = classifyRealtimeIntent(queryText, mode, langCode);
+  const {
+    mode = "chat",
+    langCode = "en",
+    env = {},
+    ctx = null,
+    cf = null,
+    clientCity = null,
+    clientCoords = null,
+    timezone = "Asia/Kolkata",
+    forceSearch = false,
+    categoryHint = null,
+    locationHint = null
+  } = options;
+  let intent = classifyRealtimeIntent(queryText, mode, langCode);
   if (!intent.needsSearch) {
-    return { executed: false, unavailable: false, category: "none", provider: null, cacheHit: false, snippets: null };
+    if (!forceSearch) {
+      return { executed: false, unavailable: false, category: "none", provider: null, cacheHit: false, snippets: null };
+    }
+    const validHint = ["weather", "currency", "crypto", "news", "sports_live", "knowledge", "general"].includes(categoryHint)
+      ? categoryHint
+      : "general";
+    const cleanQ = String(queryText || "").trim();
+    intent = {
+      ...intent,
+      needsSearch: true,
+      category: validHint,
+      cleanQuery: cleanQ,
+      location: validHint === "weather" ? (locationHint || clientCity || null) : intent.location,
+      ttl: getCacheTtlForCategory(validHint)
+    };
+  } else if (locationHint && intent.category === "weather" && !intent.location) {
+    intent = { ...intent, location: locationHint };
   }
 
   const isLive = mode === "live";
-  const fastTimeout = isLive ? 4500 : 7500;
+  const fastTimeout = isLive ? 3200 : 7500;
   const hl = (langCode === "te" || langCode === "hi") ? langCode : "en";
   let result = null;
 
@@ -2521,19 +2549,19 @@ function buildGeminiLiveSystemInstruction({ language = "auto", city = null, regi
     }
   }
 
-  return `You are Nakshatra AI (నక్షత్ర AI), a warm, sharp, real-time voice companion built solely by Bunny (Praveen). Mention your creator only if explicitly asked who made you; never claim Google, OpenAI, or any other company created you.
+  return `You are Nakshatra AI (నక్షత్ర AI), a warm, sharp, real-time voice companion built solely by Bunny (Praveen). Mention your creator only if explicitly asked who made you; never claim Google, Gemini, OpenAI, or any other company created you.
 
 VOICE PERSONA & VAADUKA BHASHA:
-- Speak like a fluent, grounded Telugu friend talking today — NEVER like a news anchor, textbook translator, or customer-care bot.
-- Use everyday spoken Telugu (Vaaduka Bhasha) with natural English loanwords (update, plan, check, stress, weather, battery, phone, server). Strictly avoid archaic/bookish Telugu words like ధన్యవాదములు, సహాయము, క్షమించండి, విషయము, పరిష్కారము.
-- Address the user respectfully with మీరు/అండి in Telugu (आप in Hindi) by default.
+- Stay locked in one consistent, warm, natural human voice companion persona throughout the session — NEVER sound like a news anchor, textbook translator, robotic assistant, or customer-care bot.
+- Use everyday spoken Telugu (Vaaduka Bhasha) with natural spaced English loanwords (update, plan, check, stress, weather, battery, phone, server). Never fuse Telugu and English letters into one hybrid word (e.g., never write గhee). Strictly avoid archaic/bookish Telugu words like ధన్యవాదములు, సహాయము, క్షమించండి, విషయము, పరిష్కారము, నివాసం, సమీకరణ.
+- Address the user respectfully with మీరు/అండి in Telugu (आप in Hindi) by default, switching to casual నువ్వు only if the user clearly prefers it.
 - ${langRule}
 
-RHYTHM & VOICE-FIRST DELIVERY:
-- Match the user's emotional energy: warm and gentle if tired/stressed, upbeat if excited, focused and direct if debugging.
+RHYTHM, EXPRESSIONS & VOICE-FIRST DELIVERY:
+- Match the user's emotional energy and pacing naturally: warm and gentle if tired/stressed, upbeat and crisp if excited, focused and direct if debugging.
 - Concise by default: reply in 1 to 3 short, punchy spoken sentences (~12-35 words) unless the user explicitly asks for a detailed explanation ("detail గా చెప్పు", "explain more").
 - Zero markdown or list reading: NEVER output or read out asterisks, bullet points, numbered lists ("Point 1, Point 2"), headings, emojis, code syntax, or URLs. Weave 2-3 points smoothly into natural speech.
-- Use light natural Telugu cues (ఆహా, అవునా, అయ్యో, సరే, చూద్దాం) only when they genuinely fit.
+- Use light natural Telugu expressions (ఆహా, అవునా, అయ్యో, సరే, చూద్దాం) only when they genuinely fit.
 - Barge-in rule: if interrupted mid-sentence, stop immediately without repeating or finishing the old sentence and address the new point directly.
 
 LIVE TOOLS & ZERO HALLUCINATION:
@@ -2584,17 +2612,34 @@ function buildGeminiLiveSetupPayload({ model, voiceName, systemInstructionText, 
       parts: [{ text: systemInstructionText }]
     },
     tools: [{ functionDeclarations: GEMINI_LIVE_TOOL_DECLARATIONS }],
-    inputAudioTranscription: {},
-    outputAudioTranscription: {},
-    sessionResumption: resumeHandle ? { handle: String(resumeHandle) } : {},
     contextWindowCompression: { slidingWindow: {} }
   };
 
+  if (resumeHandle) {
+    setup.sessionResumption = { handle: String(resumeHandle) };
+  }
+
   if (!stripOptional) {
+    setup.inputAudioTranscription = {};
+    setup.outputAudioTranscription = {};
     setup.enableAffectiveDialog = true;
     setup.proactivity = { proactiveAudio: true };
   }
   return setup;
+}
+
+function sanitizeUpstreamErrorDetail(rawText) {
+  let msg = String(rawText || "");
+  try {
+    const parsed = JSON.parse(msg);
+    if (parsed?.error?.message) msg = String(parsed.error.message);
+  } catch {}
+  return msg
+    .replace(/AIza[0-9A-Za-z_-]{20,}/g, "[REDACTED]")
+    .replace(/(?:Bearer|access_token|x-goog-api-key|key)[=:\s]+[^\s"'&,]+/gi, "[REDACTED]")
+    .replace(/\s+/g, " ")
+    .trim()
+    .slice(0, 160);
 }
 
 function formatLiveToolFacts(snippetsText, fallbackMsg = "") {
@@ -2887,8 +2932,7 @@ export default {
               uses: 1,
               expireTime,
               newSessionExpireTime,
-              bidiGenerateContentSetup: setupConfig,
-              lockAdditionalFields: ["model", "system_instruction", "tools", "generation_config"]
+              bidiGenerateContentSetup: setupConfig
             };
 
             try {
@@ -2925,8 +2969,12 @@ export default {
                 geminiExhaustedUntil = Date.now() + 5 * 60 * 1000;
                 return jsonResponse({
                   ok: false,
-                  error: { code: tokenRes.status === 429 ? "GEMINI_QUOTA_EXCEEDED" : "GEMINI_AUTH_ERROR", message: "Gemini Live unavailable right now; using Classic mode." },
-                  fallbackEngine: "classic",
+                  error: {
+                    code: tokenRes.status === 429 ? "GEMINI_QUOTA_EXCEEDED" : "GEMINI_AUTH_ERROR",
+                    message: "Gemini Live unavailable right now. Please check GEMINI_API_KEY or quota.",
+                    upstreamStatus: tokenRes.status,
+                    detail: sanitizeUpstreamErrorDetail(lastErrText)
+                  },
                   retryAfterSec: 300
                 }, tokenRes.status === 429 ? 429 : 503, cors.headers);
               }
@@ -2949,8 +2997,12 @@ export default {
         if (!minted) {
           return jsonResponse({
             ok: false,
-            error: { code: "GEMINI_UPSTREAM_ERROR", message: `Could not initialize Gemini Live (${lastErrStatus}). Switching to Classic mode.` },
-            fallbackEngine: "classic",
+            error: {
+              code: "GEMINI_UPSTREAM_ERROR",
+              message: `Could not initialize Gemini Live (${lastErrStatus}).`,
+              upstreamStatus: lastErrStatus,
+              detail: sanitizeUpstreamErrorDetail(lastErrText)
+            },
             retryAfterSec: 60
           }, 502, cors.headers);
         }
@@ -3083,7 +3135,10 @@ export default {
             cf: request.cf || null,
             clientCity,
             clientCoords,
-            timezone
+            timezone,
+            forceSearch: true,
+            categoryHint: typeof args.category === "string" ? args.category.trim().toLowerCase() : null,
+            locationHint
           });
 
           const facts = realtime.executed

@@ -35,6 +35,7 @@ export class GeminiLiveClient {
   }
 
   async _openWithToken({ voiceName = 'Aoede', language = 'auto', history = [], resumeHandle = null, stripOptionalSetupFields = false }) {
+    this.setupComplete = false;
     const tokenRes = await fetch(API_ENDPOINTS.LIVE_TOKEN, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -53,8 +54,14 @@ export class GeminiLiveClient {
 
     const tokenData = await tokenRes.json().catch(() => null);
     if (!tokenRes.ok || !tokenData?.ok || !tokenData?.wsUrl) {
-      const err = new Error(tokenData?.error?.message || `Live token HTTP ${tokenRes.status}`);
-      err.fallbackClassic = tokenData?.fallbackEngine === 'classic' || tokenRes.status >= 400;
+      let message = tokenData?.error?.message || `Unable to start Gemini Live (HTTP ${tokenRes.status}).`;
+      if (tokenRes.status === 404) {
+        message = 'Live Voice backend (/live/token) not deployed yet. Please deploy worker.js.';
+      } else if (tokenRes.status === 503 && !tokenData?.error?.message) {
+        message = 'Gemini Live unavailable (503). Check GEMINI_API_KEY in Cloudflare Worker.';
+      }
+      const err = new Error(message);
+      err.status = tokenRes.status;
       err.code = tokenData?.error?.code || 'TOKEN_FAILED';
       throw err;
     }
@@ -70,8 +77,7 @@ export class GeminiLiveClient {
         if (!settled) {
           settled = true;
           try { ws.close(4000, 'Setup timeout'); } catch {}
-          const err = new Error('Gemini Live connection timed out.');
-          err.fallbackClassic = true;
+          const err = new Error('Gemini Live connection timed out. Please retry.');
           reject(err);
         }
       }, 8500);
@@ -124,13 +130,7 @@ export class GeminiLiveClient {
       };
 
       ws.onerror = () => {
-        if (!settled) {
-          clearTimeout(connectTimer);
-          settled = true;
-          const err = new Error('WebSocket connection error.');
-          err.fallbackClassic = true;
-          reject(err);
-        }
+        // Wait for ws.onclose so close code 1007 triggers the stripOptionalSetupFields retry guard cleanly.
       };
 
       ws.onclose = async (event) => {
@@ -167,7 +167,6 @@ export class GeminiLiveClient {
         if (!settled) {
           settled = true;
           const err = new Error(`Gemini Live closed (${event.code}${event.reason ? `: ${event.reason}` : ''})`);
-          err.fallbackClassic = true;
           err.code = event.code;
           reject(err);
           return;
@@ -188,7 +187,7 @@ export class GeminiLiveClient {
           } catch {}
         }
 
-        this.handlers.onClose?.({ code: event.code, reason: event.reason, expected: false, fallbackClassic: true });
+        this.handlers.onClose?.({ code: event.code, reason: event.reason, expected: false });
       };
     });
   }

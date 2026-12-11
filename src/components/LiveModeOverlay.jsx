@@ -5,12 +5,12 @@ export function LiveModeOverlay({
   liveState,
   liveStatusText,
   tapBlink,
-  liveEngine,
   liveVoice,
   isMuted,
   chimesEnabled,
   audioBlocked,
   micError,
+  connectionError,
   liveOrbGlowRef,
   liveMicRingRef,
   onClose,
@@ -20,7 +20,8 @@ export function LiveModeOverlay({
   onToggleChimes,
   onCycleVoice,
   onResumeAudio,
-  onRetryMic
+  onRetryMic,
+  onRetryConnection
 }) {
   const modalClasses = ['live-modal'];
   if (isLiveActive) modalClasses.push('active');
@@ -46,18 +47,16 @@ export function LiveModeOverlay({
         </div>
 
         <div className="live-header-pills">
-          {liveEngine === 'gemini' && (
-            <button
-              type="button"
-              className="live-chip-btn live-voice-chip"
-              onClick={onCycleVoice}
-              title="Switch Gemini Voice"
-              aria-label="Switch Gemini Voice"
-            >
-              <i className="fa-solid fa-sliders" aria-hidden="true" />
-              <span>{liveVoice}</span>
-            </button>
-          )}
+          <button
+            type="button"
+            className="live-chip-btn live-voice-chip"
+            onClick={onCycleVoice}
+            title="Switch Gemini Voice"
+            aria-label="Switch Gemini Voice"
+          >
+            <i className="fa-solid fa-sliders" aria-hidden="true" />
+            <span>{liveVoice}</span>
+          </button>
 
           <button
             type="button"
@@ -109,7 +108,11 @@ export function LiveModeOverlay({
             {liveStatusText}
           </div>
 
-          {micError && <div className="live-error-banner">{micError}</div>}
+          {(micError || connectionError) && (
+            <div className="live-error-banner" role="alert">
+              {micError || connectionError}
+            </div>
+          )}
         </div>
       </div>
 
@@ -123,6 +126,11 @@ export function LiveModeOverlay({
           <button type="button" className="live-recovery-pill" onClick={onRetryMic}>
             <i className="fa-solid fa-microphone" aria-hidden="true" />
             <span>Retry microphone</span>
+          </button>
+        ) : connectionError ? (
+          <button type="button" className="live-recovery-pill" onClick={onRetryConnection}>
+            <i className="fa-solid fa-rotate-right" aria-hidden="true" />
+            <span>Retry connection</span>
           </button>
         ) : (
           <div className="live-bottom-bar">

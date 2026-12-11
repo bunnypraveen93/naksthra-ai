@@ -2,7 +2,7 @@
 /**
  * Nakshatra AI — 24 kHz PCM Jitter Ring-Buffer Playback Worklet
  * - Upsamples 24 kHz Int16 PCM -> hardware AudioContext sampleRate
- * - 60 ms jitter pre-buffer on turn start to eliminate clicks/stutter
+ * - 35 ms jitter pre-buffer on turn start for low latency without clicks/stutter
  * - 35 ms smooth gain fade-out on `flush` (interrupted barge-in)
  * - Emits `drained` once `turnComplete` empties the ring buffer
  */
@@ -18,7 +18,7 @@ class NakshatraPcmPlaybackProcessor extends AudioWorkletProcessor {
     this.buffered = 0;
     this.fracPos = 0;
 
-    this.prebufferSamples = Math.round(this.inputRate * 0.06); // 60 ms jitter buffer
+    this.prebufferSamples = Math.round(this.inputRate * 0.035); // 35 ms jitter buffer
     this.isPriming = true;
     this.turnComplete = false;
     this.wasPlaying = false;

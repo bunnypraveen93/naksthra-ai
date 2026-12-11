@@ -16,7 +16,7 @@ const STATIC_ROOT_FILES = [
   'analytics.html'
 ];
 
-const STATIC_ROOT_DIRS = ['images'];
+const STATIC_ROOT_DIRS = ['images', 'worklets'];
 
 /**
  * 1) In `vite dev`, serves chat.entry.html with HMR when requesting /chat.html or /chat.
