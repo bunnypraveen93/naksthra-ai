@@ -2327,13 +2327,13 @@ const DEFAULT_ALLOWED_ORIGINS = new Set([
 
 const RATE_LIMIT_WINDOWS = new Map();
 const GEMINI_LIVE_MODEL_CHAIN = [
-  "gemini-3.8-live",
-  "gemini-3.1-flash-live-preview",
-  "gemini-2.5-flash-native-audio-preview-12-2025"
+  "gemini-2.5-flash-native-audio-preview-12-2025",
+  "gemini-3.1-flash-live-preview"
 ];
 const GEMINI_LIVE_VOICES = ["Aoede", "Kore", "Puck", "Zephyr", "Leda", "Charon", "Fenrir", "Orus"];
 const geminiModelCooldownUntil = new Map();
 let geminiExhaustedUntil = 0;
+let sarvamCooldownUntil = 0;
 
 function resolveCorsInfo(request, env) {
   const origin = (request.headers.get("Origin") || "").trim();
@@ -3698,11 +3698,12 @@ export default {
         };
         if (shortToLocale[langCode]) langCode = shortToLocale[langCode];
 
-        const isV3Regional = /^(ta|ml|kn|mr|bn|gu|pa|od|or)-/i.test(langCode);
-        const defaultModel = isV3Regional ? "bulbul:v3" : "bulbul:v4-flash";
-        const defaultSpeaker = isV3Regional
-          ? "kavitha"
-          : (langCode.startsWith("hi") ? "kavya_hi_conversational" : langCode.startsWith("en") ? "simran_en_conversation" : "kavitha_te_conversation");
+        if (Date.now() < sarvamCooldownUntil) {
+          return jsonResponse({ ok: false, error: { code: "SARVAM_UNAVAILABLE", message: "Sarvam TTS temporarily unavailable." }, audios: [] }, 503, cors.headers);
+        }
+
+        const defaultModel = "bulbul:v3";
+        const defaultSpeaker = langCode.startsWith("en") ? "simran" : langCode.startsWith("hi") ? "kavya" : "kavitha";
 
         const selectedTtsModel = payload.model || defaultModel;
         const sarvamBody = {
@@ -3728,11 +3729,15 @@ export default {
           },
           body: JSON.stringify(sarvamBody)
         });
+        if (!res.ok && (res.status === 402 || res.status === 429)) {
+          sarvamCooldownUntil = Date.now() + 5 * 60 * 1000;
+          return respond(res, cors.headers);
+        }
         if (!res.ok && sarvamBody.model === "bulbul:v4-flash") {
           const fbBody = {
             ...sarvamBody,
             model: "bulbul:v3",
-            speaker: langCode.startsWith("en") ? "simran" : langCode.startsWith("hi") ? "kavya" : "kavitha"
+            speaker: defaultSpeaker
           };
           delete fbBody.pitch;
           delete fbBody.loudness;
@@ -3742,6 +3747,7 @@ export default {
             body: JSON.stringify(fbBody)
           });
           if (fbRes.ok) res = fbRes;
+          else if (fbRes.status === 402 || fbRes.status === 429) sarvamCooldownUntil = Date.now() + 5 * 60 * 1000;
         }
         if (!res.ok) return respond(res, cors.headers);
 
@@ -3759,6 +3765,9 @@ export default {
       // 6. SARVAM STT
       if (path === "/sarvam-stt") {
         if (request.method !== "POST") return jsonResponse({ error: "POST required" }, 405, cors.headers);
+        if (Date.now() < sarvamCooldownUntil) {
+          return jsonResponse({ error: "Sarvam STT temporarily unavailable" }, 503, cors.headers);
+        }
         const sarvamKey = getCleanSecret(env, "SARVAM_API_KEY");
         if (!sarvamKey) return missingSecretResponse("SARVAM_API_KEY");
 
@@ -3771,6 +3780,9 @@ export default {
           headers,
           body: request.body
         });
+        if (res.status === 402 || res.status === 429) {
+          sarvamCooldownUntil = Date.now() + 5 * 60 * 1000;
+        }
         return respond(res, cors.headers);
       }
 

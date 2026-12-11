@@ -487,18 +487,11 @@ export function resolveTtsVoice(txt, hintLang) {
     zh: 'zh-CN'
   };
   const isGlobalEl = globalLangs.includes(lang);
-  const regional = ['ta', 'ml', 'kn', 'mr', 'bn', 'gu', 'pa', 'or'].includes(lang);
   return {
     lang,
     targetLang: langMap[lang] || 'en-IN',
-    model: regional ? 'bulbul:v3' : 'bulbul:v4-flash',
-    speaker: regional
-      ? 'kavitha'
-      : lang === 'en'
-        ? 'simran_en_conversation'
-        : lang === 'hi'
-          ? 'kavya_hi_conversational'
-          : 'kavitha_te_conversation',
+    model: 'bulbul:v3',
+    speaker: lang === 'en' ? 'simran' : lang === 'hi' ? 'kavya' : 'kavitha',
     useEl: isGlobalEl
   };
 }

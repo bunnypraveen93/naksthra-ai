@@ -1,6 +1,8 @@
 import { API_ENDPOINTS } from '../config/endpoints';
 import { base64ToArrayBuffer } from '../utils/audioWav';
 
+let sarvamSttCooldownUntil = 0;
+
 export async function fetchSTTWithMeta(wavBlob, mode = 'auto', allowFallback = false, signal = null) {
   const controller = new AbortController();
   const timeoutId = setTimeout(() => controller.abort(), 14000);
@@ -43,13 +45,21 @@ export async function fetchSTTWithMeta(wavBlob, mode = 'auto', allowFallback = f
   };
 
   const callSarvamStt = async (langCode = 'unknown') => {
+    if (Date.now() < sarvamSttCooldownUntil) {
+      throw new Error('STT cooldown');
+    }
     const fd = new FormData();
     fd.append('file', wavBlob, 'recording.wav');
     fd.append('model', 'saaras:v3');
     fd.append('mode', 'codemix');
     fd.append('language_code', langCode);
     const res = await fetch(API_ENDPOINTS.SARVAM_STT, { method: 'POST', body: fd, signal: controller.signal });
-    if (!res.ok) throw new Error(`STT HTTP ${res.status}`);
+    if (!res.ok) {
+      if (res.status === 402 || res.status === 429 || res.status === 503) {
+        sarvamSttCooldownUntil = Date.now() + 5 * 60 * 1000;
+      }
+      throw new Error(`STT HTTP ${res.status}`);
+    }
     const data = await res.json();
     return {
       text: cleanSttNoise(data.transcript || data.text || '', false),
@@ -94,7 +104,7 @@ export async function fetchTtsChunkAudio(
   speaker,
   preferElevenLabs,
   signal,
-  sarvamModel = 'bulbul:v4-flash'
+  sarvamModel = 'bulbul:v3'
 ) {
   if (preferElevenLabs) {
     try {
