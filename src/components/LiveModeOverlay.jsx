@@ -1,21 +1,12 @@
-import React, { useEffect, useRef } from 'react';
-
-const LANG_PILL_LABELS = {
-  auto: 'Auto',
-  te: 'తెలుగు',
-  en: 'EN'
-};
+import React from 'react';
 
 export function LiveModeOverlay({
   isLiveActive,
   liveState,
   liveStatusText,
-  userCaption,
-  aiCaption,
   tapBlink,
   liveEngine,
   liveVoice,
-  liveLangMode,
   isMuted,
   chimesEnabled,
   audioBlocked,
@@ -27,25 +18,14 @@ export function LiveModeOverlay({
   onInterrupt,
   onToggleMute,
   onToggleChimes,
-  onCycleLangMode,
   onCycleVoice,
-  onToggleEngine,
   onResumeAudio,
   onRetryMic
 }) {
-  const captionBoxRef = useRef(null);
-
-  useEffect(() => {
-    const el = captionBoxRef.current;
-    if (el) el.scrollTop = el.scrollHeight;
-  }, [userCaption, aiCaption]);
-
   const modalClasses = ['live-modal'];
   if (isLiveActive) modalClasses.push('active');
   if (liveState) modalClasses.push(liveState);
   if (isMuted) modalClasses.push('muted');
-
-  const hasCaptions = Boolean(userCaption || aiCaption);
 
   return (
     <div
@@ -66,28 +46,6 @@ export function LiveModeOverlay({
         </div>
 
         <div className="live-header-pills">
-          <button
-            type="button"
-            className={`live-chip-btn ${liveEngine === 'gemini' ? 'engine-gemini' : 'engine-classic'}`}
-            onClick={onToggleEngine}
-            title="Switch Voice Engine (Gemini Live / Pure Telugu Classic)"
-            aria-label="Switch Voice Engine"
-          >
-            <i className={liveEngine === 'gemini' ? 'fa-solid fa-bolt' : 'fa-solid fa-wave-square'} aria-hidden="true" />
-            <span>{liveEngine === 'gemini' ? 'Gemini Live' : 'Pure Telugu'}</span>
-          </button>
-
-          <button
-            type="button"
-            className="live-chip-btn"
-            onClick={onCycleLangMode}
-            title="Language Mode (Auto Mirror / Telugu / English)"
-            aria-label="Switch Language Mode"
-          >
-            <i className="fa-solid fa-language" aria-hidden="true" />
-            <span>{LANG_PILL_LABELS[liveLangMode] || 'Auto'}</span>
-          </button>
-
           {liveEngine === 'gemini' && (
             <button
               type="button"
@@ -150,23 +108,6 @@ export function LiveModeOverlay({
           <div className="live-state-text" id="liveStateText" role="status" aria-live="polite">
             {liveStatusText}
           </div>
-
-          {hasCaptions && (
-            <div ref={captionBoxRef} className="live-transcript-box" id="liveTranscript">
-              {userCaption && (
-                <div className="live-caption-line user-caption">
-                  <span className="caption-role">You</span>
-                  <span>{userCaption}</span>
-                </div>
-              )}
-              {aiCaption && (
-                <div className="live-caption-line ai-caption">
-                  <span className="caption-role">Nakshatra</span>
-                  <span>{aiCaption}</span>
-                </div>
-              )}
-            </div>
-          )}
 
           {micError && <div className="live-error-banner">{micError}</div>}
         </div>

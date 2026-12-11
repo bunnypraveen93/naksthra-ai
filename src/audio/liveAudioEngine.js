@@ -37,6 +37,27 @@ export function classifyMicError(err) {
   return 'Unable to access microphone. Please retry.';
 }
 
+export async function acquireMicStream() {
+  const attempts = [
+    { audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true, channelCount: 1 } },
+    { audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true } },
+    { audio: true }
+  ];
+  let lastErr = null;
+  for (const constraints of attempts) {
+    try {
+      return await navigator.mediaDevices.getUserMedia(constraints);
+    } catch (err) {
+      lastErr = err;
+      const name = err?.name || '';
+      if (name !== 'OverconstrainedError' && name !== 'NotSupportedError' && name !== 'TypeError') {
+        throw err;
+      }
+    }
+  }
+  throw lastErr;
+}
+
 export async function loadWorkletModule(ctx, url, fallbackSource) {
   try {
     await ctx.audioWorklet.addModule(url);
@@ -133,14 +154,7 @@ export class LiveAudioEngine {
     const ctx = this.ensureContext();
     await this.resumeAudio();
 
-    const stream = await navigator.mediaDevices.getUserMedia({
-      audio: {
-        echoCancellation: true,
-        noiseSuppression: true,
-        autoGainControl: true,
-        channelCount: 1
-      }
-    });
+    const stream = await acquireMicStream();
     if (this.disposed) {
       stream.getTracks().forEach((t) => t.stop());
       return;
@@ -154,6 +168,9 @@ export class LiveAudioEngine {
 
     await loadWorkletModule(ctx, '/worklets/pcm-capture.worklet.js', CAPTURE_WORKLET_FALLBACK);
     await loadWorkletModule(ctx, '/worklets/pcm-playback.worklet.js', PLAYBACK_WORKLET_FALLBACK);
+    if (this.disposed) return;
+
+    await this.resumeAudio();
     if (this.disposed) return;
 
     this.micSource = ctx.createMediaStreamSource(stream);
@@ -211,6 +228,9 @@ export class LiveAudioEngine {
 
   enqueuePcm24k(int16Buffer) {
     if (!this.playbackNode || this.disposed || !int16Buffer) return;
+    if (this.ctx?.state === 'suspended' || this.ctx?.state === 'interrupted') {
+      this.ctx.resume().catch(() => {});
+    }
     this.playbackNode.port.postMessage({ type: 'enqueue', buffer: int16Buffer }, [int16Buffer]);
   }
 

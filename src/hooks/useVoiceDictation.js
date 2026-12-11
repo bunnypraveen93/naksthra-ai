@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { classifyMicError, loadWorkletModule } from '../audio/liveAudioEngine';
+import { acquireMicStream, classifyMicError, loadWorkletModule } from '../audio/liveAudioEngine';
 import { fetchSTTTranscript } from '../services/speechApi';
 import { encodePCMToWav16k } from '../utils/audioWav';
 
@@ -259,9 +259,7 @@ export function useVoiceDictation({
     }
 
     try {
-      const stream = await navigator.mediaDevices.getUserMedia({
-        audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true, channelCount: 1 }
-      });
+      const stream = await acquireMicStream();
       if (session !== sessionIdRef.current || !isDictatingRef.current) {
         stream.getTracks().forEach((t) => t.stop());
         return;

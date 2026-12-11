@@ -177,12 +177,9 @@ export function App() {
         isLiveActive={live.isLiveActive}
         liveState={live.liveState}
         liveStatusText={live.liveStatusText}
-        userCaption={live.userCaption}
-        aiCaption={live.aiCaption}
         tapBlink={live.tapBlink}
         liveEngine={live.liveEngine}
         liveVoice={live.liveVoice}
-        liveLangMode={live.liveLangMode}
         isMuted={live.isMuted}
         chimesEnabled={live.chimesEnabled}
         audioBlocked={live.audioBlocked}
@@ -194,9 +191,7 @@ export function App() {
         onInterrupt={live.interruptAI}
         onToggleMute={live.toggleMute}
         onToggleChimes={live.toggleChimes}
-        onCycleLangMode={live.cycleLiveLangMode}
         onCycleVoice={live.cycleLiveVoice}
-        onToggleEngine={live.toggleLiveEngine}
         onResumeAudio={live.resumeBlockedAudio}
         onRetryMic={live.retryMic}
       />

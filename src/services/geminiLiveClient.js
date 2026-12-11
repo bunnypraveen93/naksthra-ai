@@ -326,16 +326,18 @@ export class GeminiLiveClient {
 
   sendAudioPcm16k(arrayBuffer) {
     if (!this.ws || this.ws.readyState !== WebSocket.OPEN || !this.setupComplete) return;
-    this.ws.send(
-      JSON.stringify({
-        realtimeInput: {
-          audio: {
-            mimeType: 'audio/pcm;rate=16000',
-            data: int16BufferToBase64(arrayBuffer)
+    try {
+      this.ws.send(
+        JSON.stringify({
+          realtimeInput: {
+            audio: {
+              mimeType: 'audio/pcm;rate=16000',
+              data: int16BufferToBase64(arrayBuffer)
+            }
           }
-        }
-      })
-    );
+        })
+      );
+    } catch {}
   }
 
   sendAudioStreamEnd() {
