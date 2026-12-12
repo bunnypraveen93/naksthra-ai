@@ -461,8 +461,17 @@ export function resolveTtsVoice(txt, hintLang) {
     bn: 'bn-IN',
     gu: 'gu-IN',
     pa: 'pa-IN',
-    or: 'od-IN'
+    or: 'od-IN',
+    es: 'es-ES',
+    fr: 'fr-FR',
+    de: 'de-DE',
+    ar: 'ar-SA',
+    ja: 'ja-JP',
+    ko: 'ko-KR',
+    zh: 'zh-CN'
   };
+  const globalLangs = ['es', 'fr', 'de', 'ar', 'ja', 'ko', 'zh'];
+  if (globalLangs.includes(base) && bestN === 0) lang = base;
   const regional = ['ta', 'ml', 'kn', 'mr', 'bn', 'gu', 'pa', 'or'].includes(lang);
   return {
     lang,
@@ -475,6 +484,6 @@ export function resolveTtsVoice(txt, hintLang) {
         : lang === 'hi'
           ? 'kavya_hi_conversational'
           : 'kavitha_te_conversation',
-    useEl: false
+    useEl: globalLangs.includes(lang)
   };
 }

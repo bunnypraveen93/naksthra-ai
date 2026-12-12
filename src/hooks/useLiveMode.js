@@ -499,6 +499,7 @@ export function useLiveMode({
       ensureLivePlaybackNodes,
       getPlaybackAudioContext,
       pauseMicForAI,
+      playAudioBuffersSequentialWithElement,
       scheduleListenRestart,
       startOrbVoicePulse,
       stopAudioPlayback,
@@ -517,75 +518,12 @@ export function useLiveMode({
       }
 
       const baseLang = hintLang || lastLiveTurnLangRef.current || currentLanguageRef.current || 'en';
-      const scriptCounts = {
-        te: (cleanText.match(/[\u0C00-\u0C7F]/g) || []).length,
-        hi: (cleanText.match(/[\u0900-\u097F]/g) || []).length,
-        ta: (cleanText.match(/[\u0B80-\u0BFF]/g) || []).length,
-        ml: (cleanText.match(/[\u0D00-\u0D7F]/g) || []).length,
-        kn: (cleanText.match(/[\u0C80-\u0CFF]/g) || []).length,
-        bn: (cleanText.match(/[\u0980-\u09FF]/g) || []).length,
-        gu: (cleanText.match(/[\u0A80-\u0AFF]/g) || []).length,
-        pa: (cleanText.match(/[\u0A00-\u0A7F]/g) || []).length,
-        or: (cleanText.match(/[\u0B00-\u0B7F]/g) || []).length
-      };
-      let bestIndic = null;
-      let bestIndicCount = 0;
-      for (const [code, cnt] of Object.entries(scriptCounts)) {
-        if (cnt > bestIndicCount) {
-          bestIndicCount = cnt;
-          bestIndic = code;
-        }
-      }
-      const latinAlphaCount = (cleanText.match(/[a-zA-Z]/g) || []).length;
-      let resolvedLang = baseLang;
-      if (bestIndicCount >= 3 && (bestIndicCount >= latinAlphaCount * 0.25 || latinAlphaCount < 10)) {
-        resolvedLang = bestIndic === 'hi' && baseLang === 'mr' ? 'mr' : bestIndic;
-      } else if (bestIndicCount >= 2 && latinAlphaCount < 6) {
-        resolvedLang = bestIndic === 'hi' && baseLang === 'mr' ? 'mr' : bestIndic;
-      } else {
-        const replySig = analyzeLanguageSignal(cleanText, false, null, baseLang, liveLangModeRef.current);
-        if (['es', 'fr', 'de', 'te', 'hi', 'ta', 'kn', 'ml'].includes(replySig.lang) && replySig.strength !== 'weak') {
-          resolvedLang = replySig.lang;
-        } else if (
-          ['te', 'hi', 'mr', 'ta', 'ml', 'kn', 'bn', 'gu', 'pa', 'or'].includes(baseLang) &&
-          bestIndicCount === 0 &&
-          latinAlphaCount >= 3 &&
-          replySig.lang === 'en'
-        ) {
-          resolvedLang = 'en';
-        }
-      }
-
-      const targetLangMap = {
-        en: 'en-IN',
-        hi: 'hi-IN',
-        mr: 'mr-IN',
-        te: 'te-IN',
-        ta: 'ta-IN',
-        ml: 'ml-IN',
-        kn: 'kn-IN',
-        bn: 'bn-IN',
-        gu: 'gu-IN',
-        pa: 'pa-IN',
-        or: 'od-IN'
-      };
-      const targetLang = targetLangMap[resolvedLang] || 'en-IN';
-      const isRegionalV3 = ['ta', 'ml', 'kn', 'mr', 'bn', 'gu', 'pa', 'or'].includes(resolvedLang);
-      const sarvamModel = isRegionalV3 ? 'bulbul:v3' : 'bulbul:v4-flash';
-      const speaker = isRegionalV3
-        ? 'kavitha'
-        : resolvedLang === 'en'
-          ? 'simran_en_conversation'
-          : resolvedLang === 'hi'
-            ? 'kavya_hi_conversational'
-            : 'kavitha_te_conversation';
-      const useElevenLabs =
-        ['en', 'hi', 'es', 'fr', 'de'].includes(resolvedLang) && !/[\u0C00-\u0C7F\u0980-\u0DFF]/.test(cleanText);
-
+      const voice = resolveTtsVoice(cleanText, baseLang);
+      const resolvedLang = voice.lang;
       const chunks = splitSpeechChunks(cleanText);
       const ttsT0 = performance.now();
       const chunkPromises = chunks.map((ch) =>
-        fetchTtsChunkAudio(ch, targetLang, speaker, useElevenLabs, signal, sarvamModel)
+        fetchTtsChunkAudio(ch, voice.targetLang, voice.speaker, voice.useEl, signal, voice.model)
       );
 
       try {
@@ -633,7 +571,6 @@ export function useLiveMode({
       stopAudioPlayback();
       const mySession = livePlaybackSessionRef.current;
       let buf = '';
-      let voice = null;
       let count = 0;
       let cancelled = false;
       let began = false;
@@ -641,6 +578,7 @@ export function useLiveMode({
       let nextTime = 0;
       let lastSource = null;
       let scheduled = 0;
+      const fetchedItems = [];
       let chain = Promise.resolve();
       const dead = () =>
         cancelled || mySession !== livePlaybackSessionRef.current || !isLiveActiveRef.current || (signal && signal.aborted);
@@ -657,17 +595,18 @@ export function useLiveMode({
 
       function emit(seg) {
         const clean = sanitizeForSpeech(seg);
-        if (!clean || !ctx || dead()) return;
+        if (!clean || dead()) return;
         const spokenKey = clean.toLowerCase().replace(/\s+/g, ' ');
         if (spoken.has(spokenKey)) return;
         spoken.add(spokenKey);
-        if (!voice) voice = resolveTtsVoice(clean, hintLang);
-        const v = voice;
+        const v = resolveTtsVoice(clean, hintLang);
         // TTS request fires immediately (parallel); playback is chained in order below
         const p = fetchTtsChunkAudio(clean, v.targetLang, v.speaker, v.useEl, signal, v.model).catch(() => null);
         chain = chain.then(async () => {
           const item = await p;
           if (!item || !item.arrayBuffer || dead()) return;
+          fetchedItems.push(item);
+          if (!ctx) return;
           let decoded;
           try {
             decoded = await ctx.decodeAudioData(item.arrayBuffer.slice(0));
@@ -740,6 +679,10 @@ export function useLiveMode({
           await chain;
           if (dead()) return;
           if (!scheduled || !lastSource) {
+            if (fetchedItems.length > 0) {
+              await playAudioBuffersSequentialWithElement(fetchedItems, sanitizeForSpeech(fullText), signal);
+              return;
+            }
             stopAudioPlayback();
             await fallbackBrowserSpeech(sanitizeForSpeech(fullText), hintLang);
             return;
@@ -768,6 +711,7 @@ export function useLiveMode({
       fallbackBrowserSpeech,
       getPlaybackAudioContext,
       pauseMicForAI,
+      playAudioBuffersSequentialWithElement,
       scheduleListenRestart,
       startOrbVoicePulse,
       stopAudioPlayback,
@@ -936,7 +880,7 @@ export function useLiveMode({
       );
       try {
         const sttT0 = performance.now();
-        const sttResult = await fetchSTTWithMeta(wavBlob, liveLangModeRef.current, false, signal);
+        const sttResult = await fetchSTTWithMeta(wavBlob, liveLangModeRef.current, true, signal);
         const transcript = (sttResult?.text || '').trim();
         console.log(
           `[Live] STT (${sttResult?.languageCode || 'auto'} ${sttResult?.languageProbability || ''}): ${(

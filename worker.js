@@ -2863,18 +2863,21 @@ export default {
           ? "kavitha"
           : (langCode.startsWith("hi") ? "kavya_hi_conversational" : langCode.startsWith("en") ? "simran_en_conversation" : "kavitha_te_conversation");
 
+        const selectedModel = payload.model || defaultModel;
         const sarvamBody = {
           text: speechText,
           target_language_code: langCode,
-          model: payload.model || defaultModel,
+          model: selectedModel,
           speaker: payload.speaker || defaultSpeaker,
           pace: payload.pace ?? 1.0,
-          pitch: payload.pitch ?? 0.0,
-          loudness: payload.loudness ?? 1.15,
           enable_preprocessing: payload.enable_preprocessing ?? true,
           speech_sample_rate: payload.speech_sample_rate || 24000,
           output_audio_codec: payload.output_audio_codec || "mp3"
         };
+        if (selectedModel !== "bulbul:v3") {
+          sarvamBody.pitch = payload.pitch ?? 0.0;
+          sarvamBody.loudness = payload.loudness ?? 1.15;
+        }
 
         let res = await fetchWithTimeout("https://api.sarvam.ai/text-to-speech", {
           method: "POST",
@@ -2884,12 +2887,14 @@ export default {
           },
           body: JSON.stringify(sarvamBody)
         });
-        if (!res.ok && sarvamBody.model === "bulbul:v4-flash") {
+        if (!res.ok && res.status !== 402 && res.status !== 429 && sarvamBody.model === "bulbul:v4-flash") {
           const fbBody = {
             ...sarvamBody,
             model: "bulbul:v3",
             speaker: langCode.startsWith("en") ? "simran" : langCode.startsWith("hi") ? "kavya" : "kavitha"
           };
+          delete fbBody.pitch;
+          delete fbBody.loudness;
           const fbRes = await fetchWithTimeout("https://api.sarvam.ai/text-to-speech", {
             method: "POST",
             headers: { "Content-Type": "application/json", "API-Subscription-Key": sarvamKey },
