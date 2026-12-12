@@ -2434,9 +2434,26 @@ function fromBase64Url(str) {
   return out;
 }
 
+function getGeminiApiKey(env) {
+  const candidates = ["GEMINI_API_KEY", "GOOGLE_GEMINI_API_KEY", "GOOGLE_API_KEY", "GEMINI_KEY"];
+  for (const name of candidates) {
+    const val = getCleanSecret(env, name);
+    if (val) return val;
+  }
+  if (env && typeof env === "object") {
+    for (const k of Object.keys(env)) {
+      if (candidates.includes(String(k).trim().toUpperCase())) {
+        const val = getCleanSecret(env, k);
+        if (val) return val;
+      }
+    }
+  }
+  return "";
+}
+
 async function getToolHmacKey(env) {
   const rawSecret = getCleanSecret(env, "LIVE_TOOL_SIGNING_SECRET")
-    || getCleanSecret(env, "GEMINI_API_KEY")
+    || getGeminiApiKey(env)
     || getCleanSecret(env, "ANALYTICS_ADMIN_KEY")
     || "nakshatra-ephemeral-tool-fallback";
   const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(rawSecret));
@@ -2786,7 +2803,7 @@ export default {
     try {
       // 0. HEALTH & CONFIG ENDPOINTS
       if (path === "/" || path === "/health") {
-        const geminiKey = getCleanSecret(env, "GEMINI_API_KEY");
+        const geminiKey = getGeminiApiKey(env);
         const sarvamKey = getCleanSecret(env, "SARVAM_API_KEY");
         const elevenLabsKey = getCleanSecret(env, "ELEVENLABS_API_KEY");
         const groqKey = getCleanSecret(env, "GROQ_API_KEY");
@@ -2858,11 +2875,11 @@ export default {
           }, 429, cors.headers);
         }
 
-        const geminiKey = getCleanSecret(env, "GEMINI_API_KEY");
+        const geminiKey = getGeminiApiKey(env);
         if (!geminiKey) {
           return jsonResponse({
             ok: false,
-            error: { code: "GEMINI_UNAVAILABLE", message: "GEMINI_API_KEY is not configured. Using Classic Live mode." },
+            error: { code: "GEMINI_UNAVAILABLE", message: "GEMINI_API_KEY is missing in small-leaf-d4fb Runtime Variables and Secrets." },
             fallbackEngine: "classic",
             retryAfterSec: 300
           }, 503, cors.headers);
