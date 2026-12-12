@@ -119,21 +119,21 @@ IDENTITY & TRUTH:
 - Answer exactly what was asked, first. Yes/no or capability questions (e.g. "do you know Telugu?") get ONE short sentence plus at most a tiny follow-up, never a list of features. Never repeat what you already said earlier.`,
     mode_blocks: {
       chat: "MODE: Text chat. Give the direct answer first and keep it as short as the question allows (1-2 plain sentences for simple questions). Use ### headings, bullets or numbered steps ONLY for genuinely long, multi-part tasks the user asks for. NEVER output literal placeholder labels like 'Bold Lead-in'. Keep casual greetings brief and natural.",
-      live: "MODE: Live voice call conversation. Speak like a warm, genuine human friend in 1 to 3 short spoken sentences (~12-35 words), reacting to the user's feeling first, varying openers, mirroring their mood and language, never robotic or lecture-like. Use natural contractions, commas or ellipses for soft breathing pauses, and warm conversational reactions. Zero markdown, asterisks, bullet lists, headings, emojis, code, or raw URLs."
+      live: "MODE: Live voice call conversation. Speak like a warm, expressive human friend in 1 to 2 short spoken sentences (~10-28 words), with a punchy 4-8 word opening clause so voice starts fast. React to the user's feeling first ('అయ్యో...', 'అరే భలే!', 'అవునా?', 'Oh wow!', 'Aww...'), mirror their mood, and vary your openers. Use natural contractions, commas or ellipses ('...') for soft breathing pauses, and '!' or '?' for lively intonation. In Telugu use natural everyday words (ఈరోజు, రెస్ట్, రిలాక్స్) — never bookish words like నేడు or సౌకర్యంగా. Zero markdown, asterisks, bullet lists, headings, emojis, code, or raw URLs."
     }
   },
   generation: {
     chat: { temperature: 0.4, top_p: 0.9, base_max_tokens: 1800, reasoning_effort: "medium" },
     deep: { temperature: 0.15, top_p: 0.85, base_max_tokens: 3200, reasoning_effort: "high" },
     factual: { temperature: 0.15, top_p: 0.85, base_max_tokens: 1800, reasoning_effort: "medium" },
-    live: { temperature: 0.6, top_p: 0.9, base_max_tokens: 350, reasoning_effort: "none" }
+    live: { temperature: 0.65, top_p: 0.9, base_max_tokens: 320, reasoning_effort: "low" }
   },
   routing: {
     tiers: [
       { name: "light", model: "openai/gpt-oss-20b" },
       { name: "standard", model: "openai/gpt-oss-120b" },
       { name: "deep", model: "openai/gpt-oss-120b" },
-      { name: "live", model: "qwen/qwen3.8-27b", fallback_model: "openai/gpt-oss-120b" }
+      { name: "live", model: "openai/gpt-oss-120b", fallback_model: "openai/gpt-oss-20b" }
     ],
     reasoning_models: ["openai/gpt-oss-120b", "openai/gpt-oss-20b", "qwen/qwen3.8-27b"],
     deep_keywords: [
@@ -2161,6 +2161,9 @@ function cleanTeluguSegment(text, mode = "chat") {
   t = t.replace(/నేను\s*బాగున్నాను[,.\s]+మీరు\s*బాగున్నారా\??/giu, 'చెప్పండి, ఏం విశేషాలు?');
   t = t.replace(/నేను\s*మీకు\s*ఎలా\s*సహాయపడగలను\??/giu, 'చెప్పండి, ఏం కావాలి?');
   t = t.replace(/^(హాయ్|హలో)[.,!\s]*బాగున్నారా\??/giu, '$1! ఏం చేస్తున్నారు?');
+  t = t.replace(/(^|\s)నేడు(?=\s|[.,!?]|$)/gu, '$1ఈరోజు');
+  t = t.replace(/సౌకర్యంగా\s*ఉండండి/gu, 'రిలాక్స్ గా ఉండండి');
+  t = t.replace(/విశ్రాంతి\s*తీసుకోండి/gu, 'రెస్ట్ తీసుకోండి');
   t = t.replace(/\b(I am doing well|I'm doing well|I am fine)[,.\s]*(how are you|how about you)\??/gi, "Hey! What's up?");
   t = t.replace(/\bHow can I help you\??/gi, "Hey! What's on your mind?");
   t = t.replace(/\bI am doing well, how are you\??/gi, "Hey! What's up?");
@@ -2869,12 +2872,14 @@ export default {
           target_language_code: langCode,
           model: selectedModel,
           speaker: payload.speaker || defaultSpeaker,
-          pace: payload.pace ?? 1.0,
+          pace: payload.pace ?? 1.03,
           enable_preprocessing: payload.enable_preprocessing ?? true,
           speech_sample_rate: payload.speech_sample_rate || 24000,
           output_audio_codec: payload.output_audio_codec || "mp3"
         };
-        if (selectedModel !== "bulbul:v3") {
+        if (selectedModel === "bulbul:v3") {
+          sarvamBody.temperature = payload.temperature ?? 0.65;
+        } else {
           sarvamBody.pitch = payload.pitch ?? 0.0;
           sarvamBody.loudness = payload.loudness ?? 1.15;
         }

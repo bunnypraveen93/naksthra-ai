@@ -18,6 +18,9 @@ export function cleanTeluguOutput(text) {
       t = t.replace(/నేను\s*మీకు\s*ఎలా\s*సహాయపడగలను\??/gu, 'చెప్పండి, ఏంటి విశేషాలు?');
       t = t.replace(/\bI am doing well,\s*how are you\??/gi, "Hey! I'm doing great, how's it going?");
       t = t.replace(/\bHow can I help you\??/gi, "What's on your mind?");
+      t = t.replace(/(^|\s)నేడు(?=\s|[.,!?]|$)/gu, '$1ఈరోజు');
+      t = t.replace(/సౌకర్యంగా\s*ఉండండి/gu, 'రిలాక్స్ గా ఉండండి');
+      t = t.replace(/విశ్రాంతి\s*తీసుకోండి/gu, 'రెస్ట్ తీసుకోండి');
       t = t.replace(/గhee/giu, 'నెయ్యి');
       t = t.replace(/వెన్న\s*\(\s*గీ\s*\)/gu, 'నెయ్యి');
       t = t.replace(/దహి\s*\(\s*నెయ్యి\s*\)/gu, 'పెరుగు లేదా నెయ్యి');
@@ -66,18 +69,33 @@ export function sanitizeForSpeech(text) {
 
 export function splitSpeechChunks(cleanText) {
   const txt = String(cleanText || '').trim();
-  if (!txt || txt.length <= 190) return txt ? [txt] : [];
+  if (!txt || txt.length <= 55) return txt ? [txt] : [];
   const rawParts = txt
-    .replace(/([.!?।])\s+/g, '$1\n')
+    .replace(/([.!?\u0964\u2026,;])\s+/g, '$1\n')
     .split('\n')
     .map((p) => p.trim())
     .filter(Boolean);
-  if (rawParts.length <= 1) return [txt];
-  const merged = [];
+  const subParts = [];
   for (const part of rawParts) {
-    if (merged.length > 0 && (merged[merged.length - 1].length < 48 || part.length < 32)) {
-      merged[merged.length - 1] += ' ' + part;
-    } else if (merged.length >= 2) {
+    if (part.length <= 55) {
+      subParts.push(part);
+    } else {
+      let rest = part;
+      while (rest.length > 55) {
+        const sp = rest.lastIndexOf(' ', 52);
+        if (sp >= 20) {
+          subParts.push(rest.slice(0, sp).trim());
+          rest = rest.slice(sp + 1).trim();
+        } else break;
+      }
+      if (rest) subParts.push(rest);
+    }
+  }
+  const merged = [];
+  for (const part of subParts) {
+    const prev = merged[merged.length - 1];
+    const limit = part.length <= 16 ? 68 : 48;
+    if (prev && prev.length + 1 + part.length <= limit) {
       merged[merged.length - 1] += ' ' + part;
     } else {
       merged.push(part);

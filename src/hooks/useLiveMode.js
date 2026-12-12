@@ -20,8 +20,8 @@ import { cleanTeluguOutput, sanitizeForSpeech, splitSpeechChunks } from '../util
 const FRAME_SIZE = 1024; // mic frame size (smaller = faster reaction, ~21ms at 48kHz)
 
 // End-of-speech detection (lower = faster replies, but may cut slow speakers)
-const SILENCE_HANG_SHORT_MS = 380; // silence needed to end a short sentence
-const SILENCE_HANG_LONG_MS = 480; // silence needed to end a long sentence
+const SILENCE_HANG_SHORT_MS = 250; // silence needed to end a short sentence
+const SILENCE_HANG_LONG_MS = 340; // silence needed to end a long sentence
 const MAX_UTTERANCE_MS = 12000;
 
 // Barge-in: user can interrupt AI by just talking (like a real phone call)
@@ -31,8 +31,8 @@ const BARGE_IN_SPEAKING_MS = 260; // sustained voice needed to interrupt AI spee
 const BARGE_IN_THINKING_MS = 200; // sustained voice needed to interrupt while thinking
 const BARGE_IN_GRACE_MS = 700; // ignore interrupts right after AI starts speaking
 
-const RESTART_LISTEN_DELAY_MS = 60; // delay before listening again after AI finishes
-const AFTER_AI_COOLDOWN_MS = 150; // ignore tiny echo tail right after AI audio ends
+const RESTART_LISTEN_DELAY_MS = 20; // delay before listening again after AI finishes
+const AFTER_AI_COOLDOWN_MS = 90; // ignore tiny echo tail right after AI audio ends
 const LIVE_HISTORY_TURNS = 6;
 
 const GENERIC_PLACEHOLDERS_RE =
@@ -426,49 +426,48 @@ export function useLiveMode({
       const destNode = ensureLivePlaybackNodes(ctx);
       startOrbVoicePulse(liveAnalyserNodeRef.current);
 
+      const decodedPromises = chunkPromises.map((p, idx) =>
+        (idx === 0 ? Promise.resolve(firstAudio) : p).then(async (item) => {
+          if (!item || !item.arrayBuffer) return null;
+          const decoded = await ctx.decodeAudioData(item.arrayBuffer.slice(0));
+          return decoded;
+        })
+      );
+
       let nextScheduleTime = ctx.currentTime + 0.01;
       let lastSource = null;
       let scheduledCount = 0;
 
-      for (let i = 0; i < chunkPromises.length; i++) {
+      for (let i = 0; i < decodedPromises.length; i++) {
         if (mySession !== livePlaybackSessionRef.current || !isLiveActiveRef.current || (signal && signal.aborted)) {
           return true;
         }
-        let item = null;
+        let decoded = null;
         try {
-          item = i === 0 ? firstAudio : await chunkPromises[i];
+          decoded = await decodedPromises[i];
         } catch (err) {
           if (err?.name === 'AbortError') return true;
-          console.warn(`[Live] Chunk ${i + 1} fetch error:`, err);
+          console.warn(`[Live] Chunk ${i + 1} fetch/decode error:`, err);
+          if (scheduledCount === 0) {
+            stopAudioPlayback();
+            return false;
+          }
           continue;
         }
         if (mySession !== livePlaybackSessionRef.current || !isLiveActiveRef.current || (signal && signal.aborted)) {
           return true;
         }
-        if (!item || !item.arrayBuffer) continue;
+        if (!decoded) continue;
 
-        try {
-          const decoded = await ctx.decodeAudioData(item.arrayBuffer.slice(0));
-          if (mySession !== livePlaybackSessionRef.current || !isLiveActiveRef.current || (signal && signal.aborted)) {
-            return true;
-          }
-
-          const src = ctx.createBufferSource();
-          src.buffer = decoded;
-          src.connect(destNode);
-          const startAt = Math.max(ctx.currentTime + 0.01, nextScheduleTime);
-          src.start(startAt);
-          nextScheduleTime = startAt + decoded.duration;
-          activeAudioSourcesRef.current.push(src);
-          lastSource = src;
-          scheduledCount++;
-        } catch (err) {
-          console.warn(`[Live] Chunk ${i + 1} decode error:`, err);
-          if (scheduledCount === 0) {
-            stopAudioPlayback();
-            return false;
-          }
-        }
+        const src = ctx.createBufferSource();
+        src.buffer = decoded;
+        src.connect(destNode);
+        const startAt = Math.max(ctx.currentTime + 0.01, nextScheduleTime);
+        src.start(startAt);
+        nextScheduleTime = startAt + decoded.duration;
+        activeAudioSourcesRef.current.push(src);
+        lastSource = src;
+        scheduledCount++;
       }
 
       if (!scheduledCount || !lastSource) {
@@ -600,57 +599,68 @@ export function useLiveMode({
         if (spoken.has(spokenKey)) return;
         spoken.add(spokenKey);
         const v = resolveTtsVoice(clean, hintLang);
-        // TTS request fires immediately (parallel); playback is chained in order below
-        const p = fetchTtsChunkAudio(clean, v.targetLang, v.speaker, v.useEl, signal, v.model).catch(() => null);
+        // Fetch & decode run in parallel immediately so chunk N+1 is ready before chunk N finishes
+        const decodedPromise = fetchTtsChunkAudio(clean, v.targetLang, v.speaker, v.useEl, signal, v.model)
+          .then(async (item) => {
+            if (!item || !item.arrayBuffer || dead()) return null;
+            fetchedItems.push(item);
+            if (!ctx) return { item, decoded: null };
+            try {
+              const decoded = await ctx.decodeAudioData(item.arrayBuffer.slice(0));
+              return { item, decoded };
+            } catch {
+              return { item, decoded: null };
+            }
+          })
+          .catch(() => null);
+
         chain = chain.then(async () => {
-          const item = await p;
-          if (!item || !item.arrayBuffer || dead()) return;
-          fetchedItems.push(item);
-          if (!ctx) return;
-          let decoded;
-          try {
-            decoded = await ctx.decodeAudioData(item.arrayBuffer.slice(0));
-          } catch {
-            return;
-          }
-          if (dead()) return;
+          const entry = await decodedPromise;
+          if (!entry || !entry.decoded || dead()) return;
           if (ctx.state === 'suspended') await ctx.resume().catch(() => {});
           begin();
           const src = ctx.createBufferSource();
-          src.buffer = decoded;
+          src.buffer = entry.decoded;
           src.connect(ensureLivePlaybackNodes(ctx));
           const startAt = Math.max(ctx.currentTime + 0.01, nextTime);
           src.start(startAt);
-          nextTime = startAt + decoded.duration;
+          nextTime = startAt + entry.decoded.duration;
           activeAudioSourcesRef.current.push(src);
           lastSource = src;
           scheduled++;
         });
       }
 
-      // Earlier first-chunk cut = voice starts sooner
+      // Keep every chunk compact (20-46 chars) so parallel Sarvam TTS calls finish in ~2s instead of 6-15s
       function drain(final) {
         while (true) {
-          const minLen = count === 0 ? 14 : 40;
+          const minSent = count === 0 ? 10 : 14;
           const re = /[.!?\u0964\u2026]+["')\]]*(?=\s)/g;
           let m;
           let cut = -1;
           while ((m = re.exec(buf))) {
             const end = m.index + m[0].length;
-            if (end >= minLen) {
+            if (end >= minSent) {
               cut = end;
               break;
             }
           }
-          if (cut < 0 && !final && count === 0) {
-            if (buf.length >= 40) {
-              const c = buf.lastIndexOf(',');
-              if (c >= 18) cut = c + 1;
+          const minClause = count === 0 ? 14 : 22;
+          if (cut < 0 && !final && buf.length >= minClause) {
+            const clauseRe = /[,;\u2014\u2013]+(?=\s)/g;
+            let cm;
+            while ((cm = clauseRe.exec(buf))) {
+              const cEnd = cm.index + cm[0].length;
+              if (cEnd >= minClause) {
+                cut = cEnd;
+                break;
+              }
             }
-            if (cut < 0 && buf.length >= 90) {
-              const sp = buf.lastIndexOf(' ');
-              if (sp >= 40) cut = sp;
-            }
+          }
+          const maxBeforeSpace = count === 0 ? 34 : 46;
+          if (cut < 0 && !final && buf.length >= maxBeforeSpace) {
+            const sp = buf.lastIndexOf(' ', maxBeforeSpace);
+            if (sp >= (count === 0 ? 16 : 24)) cut = sp;
           }
           if (cut < 0) break;
           emit(buf.slice(0, cut));
@@ -747,14 +757,15 @@ export function useLiveMode({
 
       try {
         const llmT0 = performance.now();
+        const primaryLiveModel = resolvedTurnLang === 'en' ? 'openai/gpt-oss-20b' : 'openai/gpt-oss-120b';
         const speaker = createLiveSpeaker(signal, resolvedTurnLang);
         let aiText = '';
         let firstTokenLogged = false;
         try {
           aiText = await streamLiveChatModel(
-            'qwen/qwen3.8-27b',
-            'none',
-            420,
+            primaryLiveModel,
+            'low',
+            340,
             liveSystemPrompt,
             turnHistory,
             signal,
@@ -764,7 +775,7 @@ export function useLiveMode({
             (d) => {
               if (!firstTokenLogged) {
                 firstTokenLogged = true;
-                console.log(`[Live] LLM first token: ${(performance.now() - llmT0).toFixed(0)}ms`);
+                console.log(`[Live] LLM first token (${primaryLiveModel}): ${(performance.now() - llmT0).toFixed(0)}ms`);
               }
               speaker.push(d);
             }
@@ -780,8 +791,8 @@ export function useLiveMode({
 
         if (!aiText && !(signal && signal.aborted)) {
           aiText = await callLiveChatModel(
-            'qwen/qwen3.8-27b',
-            'none',
+            primaryLiveModel,
+            'low',
             280,
             liveSystemPrompt,
             turnHistory,
@@ -792,10 +803,11 @@ export function useLiveMode({
           ).catch(() => '');
         }
         if (!aiText && !(signal && signal.aborted)) {
+          const backupLiveModel = primaryLiveModel === 'openai/gpt-oss-120b' ? 'openai/gpt-oss-20b' : 'openai/gpt-oss-120b';
           aiText = await callLiveChatModel(
-            'openai/gpt-oss-120b',
+            backupLiveModel,
             'low',
-            550,
+            420,
             liveSystemPrompt,
             turnHistory,
             signal,

@@ -100,7 +100,11 @@ export async function callLiveChatModel(
         : null,
       timezone: getClientTimezone(),
       client_meta: getClientMeta('/chat.html#live'),
-      messages: [{ role: 'system', content: systemPrompt }, ...getFewShotExamples(turnLang, 'live'), ...historyMsgs]
+      messages: [
+        { role: 'system', content: systemPrompt },
+        ...(historyMsgs.length <= 1 ? getFewShotExamples(turnLang, 'live').slice(0, 2) : []),
+        ...historyMsgs
+      ]
     })
   });
   if (!res.ok) {
@@ -147,7 +151,11 @@ export async function streamLiveChatModel(
         : null,
       timezone: getClientTimezone(),
       client_meta: getClientMeta('/chat.html#live'),
-      messages: [{ role: 'system', content: systemPrompt }, ...getFewShotExamples(turnLang, 'live'), ...historyMsgs]
+      messages: [
+        { role: 'system', content: systemPrompt },
+        ...(historyMsgs.length <= 1 ? getFewShotExamples(turnLang, 'live').slice(0, 2) : []),
+        ...historyMsgs
+      ]
     })
   });
   if (!res.ok) throw new Error(`HTTP ${res.status}`);

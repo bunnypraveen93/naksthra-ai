@@ -2,6 +2,7 @@ import { API_ENDPOINTS } from '../config/endpoints';
 import { base64ToArrayBuffer } from '../utils/audioWav';
 
 const SARVAM_COOLDOWN_MS = 2 * 60 * 1000;
+const SARVAM_STT_FAST_TIMEOUT_MS = 4500;
 let sarvamSttCooldownUntil = 0;
 let sarvamTtsCooldownUntil = 0;
 
@@ -44,29 +45,41 @@ export async function fetchSTTWithMeta(wavBlob, mode = 'auto', allowFallback = f
     }
 
     if (Date.now() >= sarvamSttCooldownUntil || !allowFallback) {
-      const fd = new FormData();
-      fd.append('file', wavBlob, 'recording.wav');
-      fd.append('model', 'saaras:v3');
-      fd.append('mode', 'codemix');
-      fd.append('language_code', mode === 'te' ? 'te-IN' : 'unknown');
-      const res = await fetch(API_ENDPOINTS.SARVAM_STT, { method: 'POST', body: fd, signal: controller.signal });
-      if (res.ok) {
-        const data = await res.json();
-        const txt = cleanSttNoise(data.transcript || data.text || '', false);
-        if (txt || !allowFallback) {
-          return {
-            text: txt,
-            languageCode: data.language_code || null,
-            languageProbability: data.language_probability || 0
-          };
+      const sttCtrl = new AbortController();
+      const sttTimeoutId = allowFallback ? setTimeout(() => sttCtrl.abort(), SARVAM_STT_FAST_TIMEOUT_MS) : null;
+      const forwardAbort = () => sttCtrl.abort();
+      controller.signal.addEventListener('abort', forwardAbort, { once: true });
+      try {
+        const fd = new FormData();
+        fd.append('file', wavBlob, 'recording.wav');
+        fd.append('model', 'saaras:v4');
+        fd.append('mode', 'codemix');
+        fd.append('language_code', mode === 'te' ? 'te-IN' : 'unknown');
+        const res = await fetch(API_ENDPOINTS.SARVAM_STT, { method: 'POST', body: fd, signal: sttCtrl.signal });
+        if (res.ok) {
+          const data = await res.json();
+          const txt = cleanSttNoise(data.transcript || data.text || '', false);
+          if (txt || !allowFallback) {
+            return {
+              text: txt,
+              languageCode: data.language_code || (mode === 'te' ? 'te-IN' : null),
+              languageProbability: data.language_probability || 0
+            };
+          }
+        } else {
+          if (res.status === 402 || res.status === 429 || res.status === 503) {
+            sarvamSttCooldownUntil = Date.now() + SARVAM_COOLDOWN_MS;
+          }
+          if (!allowFallback) {
+            throw new Error(`STT HTTP ${res.status}`);
+          }
         }
-      } else {
-        if (res.status === 402 || res.status === 429 || res.status === 503) {
-          sarvamSttCooldownUntil = Date.now() + SARVAM_COOLDOWN_MS;
-        }
-        if (!allowFallback) {
-          throw new Error(`STT HTTP ${res.status}`);
-        }
+      } catch (e) {
+        if (controller.signal.aborted || !allowFallback) throw e;
+        console.warn('[Live] Sarvam STT fast-failover to Groq Whisper:', e?.message || e);
+      } finally {
+        if (sttTimeoutId) clearTimeout(sttTimeoutId);
+        controller.signal.removeEventListener('abort', forwardAbort);
       }
     }
 
@@ -100,17 +113,21 @@ async function callElevenLabsTts(chunkText, targetLang, signal) {
   const payload = needsV3
     ? {
         text: chunkText,
-        model_id: 'eleven_v3'
+        model_id: 'eleven_v3',
+        voice_settings: {
+          stability: 0.5,
+          similarity_boost: 0.8
+        }
       }
     : {
         text: chunkText,
         model_id: 'eleven_multilingual_v2',
         voice_settings: {
-          stability: 0.34,
+          stability: 0.28,
           similarity_boost: 0.78,
-          style: 0.38,
+          style: 0.52,
           use_speaker_boost: true,
-          speed: 0.98
+          speed: 1.02
         }
       };
 
@@ -143,14 +160,16 @@ export async function fetchTtsChunkAudio(
       target_language_code: targetLang,
       model: sarvamModel,
       speaker,
-      pace: 1.0,
+      pace: 1.03,
       enable_preprocessing: true,
       speech_sample_rate: 24000,
       output_audio_codec: 'mp3'
     };
-    if (sarvamModel !== 'bulbul:v3') {
+    if (sarvamModel === 'bulbul:v3') {
+      body.temperature = 0.65;
+    } else {
       body.pitch = 0.0;
-      body.loudness = 1.1;
+      body.loudness = 1.15;
     }
 
     const sRes = await fetch(API_ENDPOINTS.SARVAM_TTS, {
