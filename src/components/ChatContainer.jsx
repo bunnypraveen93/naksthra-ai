@@ -2,7 +2,7 @@ import React, { useEffect, useRef } from 'react';
 import { HomeScreen } from './HomeScreen';
 import { MessageList } from './MessageList';
 
-export function ChatContainer({ isChatActive, greetingVariant, messages, speakingMsgId, onToggleSpeak, onContinue }) {
+export function ChatContainer({ isChatActive, greetingVariant, messages, currentLanguageRef, onContinue }) {
   const mainRef = useRef(null);
   const isNearBottomRef = useRef(true);
   const prevCountRef = useRef(0);
@@ -59,7 +59,7 @@ export function ChatContainer({ isChatActive, greetingVariant, messages, speakin
       {!isChatActive ? (
         <HomeScreen greetingVariant={greetingVariant} />
       ) : (
-        <MessageList messages={messages} speakingMsgId={speakingMsgId} onToggleSpeak={onToggleSpeak} onContinue={onContinue} />
+        <MessageList messages={messages} currentLanguageRef={currentLanguageRef} onContinue={onContinue} />
       )}
     </main>
   );

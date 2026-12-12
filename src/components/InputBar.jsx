@@ -7,22 +7,11 @@ export const InputBar = forwardRef(function InputBar(
   const [value, setValue] = useState('');
   const textareaRef = useRef(null);
   const plainEnterClearRef = useRef(false);
-  const plainEnterTimerRef = useRef(null);
-
-  useEffect(() => {
-    return () => {
-      if (plainEnterTimerRef.current) clearTimeout(plainEnterTimerRef.current);
-    };
-  }, []);
 
   const adjustHeight = useCallback(() => {
     const el = textareaRef.current;
     if (!el) return;
-    if (!el.value) {
-      el.style.height = '28px';
-      return;
-    }
-    el.style.height = '28px';
+    el.style.height = '26px';
     if (el.scrollHeight > 32) {
       el.style.height = Math.min(el.scrollHeight, 140) + 'px';
     }
@@ -45,9 +34,9 @@ export const InputBar = forwardRef(function InputBar(
         requestAnimationFrame(() => {
           const el = textareaRef.current;
           if (el) {
+            el.focus();
             const len = el.value.length;
             el.setSelectionRange(len, len);
-            el.scrollTop = el.scrollHeight;
           }
         });
         return true;
@@ -63,22 +52,17 @@ export const InputBar = forwardRef(function InputBar(
   );
 
   const hasText = value.trim().length > 0;
-  const showSend = hasText;
+  const showSend = isChatActive || hasText;
 
   const submitCurrent = useCallback(async () => {
     const trimmed = value.trim();
     if (!trimmed) {
       textareaRef.current?.focus();
-      return false;
+      return;
     }
-    if (isSendingMessage) return false;
+    if (isSendingMessage) return;
     setValue('');
-    if (textareaRef.current) {
-      textareaRef.current.value = '';
-      textareaRef.current.style.height = '28px';
-    }
     await onSendMessage(trimmed);
-    return true;
   }, [isSendingMessage, onSendMessage, value]);
 
   const handleKeyDown = useCallback(
@@ -86,46 +70,33 @@ export const InputBar = forwardRef(function InputBar(
       if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
         e.preventDefault();
         plainEnterClearRef.current = true;
-        if (plainEnterTimerRef.current) clearTimeout(plainEnterTimerRef.current);
-        plainEnterTimerRef.current = setTimeout(() => {
+        requestAnimationFrame(() => {
           plainEnterClearRef.current = false;
-        }, 120);
-        if (!value.trim()) {
-          setValue('');
-          if (textareaRef.current) textareaRef.current.value = '';
-          return;
-        }
-        if (isSendingMessage) return;
+        });
         submitCurrent();
       }
     },
-    [isSendingMessage, submitCurrent, value]
+    [submitCurrent]
   );
 
   const handleInputChange = useCallback((e) => {
     const nextVal = e.target.value;
-    if (plainEnterClearRef.current) {
+    if (plainEnterClearRef.current && nextVal === '\n') {
       plainEnterClearRef.current = false;
-      if (plainEnterTimerRef.current) {
-        clearTimeout(plainEnterTimerRef.current);
-        plainEnterTimerRef.current = null;
-      }
-      if (/^[\r\n]+$/.test(nextVal) || nextVal.endsWith('\n') || nextVal.endsWith('\r')) {
-        e.target.value = '';
-        setValue('');
-        return;
-      }
+      setValue('');
+      return;
     }
+    plainEnterClearRef.current = false;
     setValue(nextVal);
   }, []);
 
   const handlePrimaryAction = useCallback(() => {
-    if (hasText) {
+    if (isChatActive || hasText) {
       submitCurrent();
     } else {
       onOpenLiveMode();
     }
-  }, [hasText, onOpenLiveMode, submitCurrent]);
+  }, [hasText, isChatActive, onOpenLiveMode, submitCurrent]);
 
   const placeholder =
     dictationState === 'listening'
@@ -198,7 +169,7 @@ export const InputBar = forwardRef(function InputBar(
             className={hasText ? 'send-btn typing' : 'send-btn'}
             id="sendBtn"
             data-mode={showSend ? 'send' : 'live'}
-            disabled={hasText && isSendingMessage}
+            disabled={isSendingMessage}
             onClick={handlePrimaryAction}
             title={showSend ? 'Send Message' : 'Live Voice Mode'}
             aria-label={showSend ? 'Send Message' : 'Live Voice Mode'}

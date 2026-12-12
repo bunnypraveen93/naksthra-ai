@@ -16,7 +16,7 @@ const STATIC_ROOT_FILES = [
   'analytics.html'
 ];
 
-const STATIC_ROOT_DIRS = ['images', 'worklets'];
+const STATIC_ROOT_DIRS = ['images'];
 
 /**
  * 1) In `vite dev`, serves chat.entry.html with HMR when requesting /chat.html or /chat.
@@ -80,12 +80,6 @@ function nakshatraMultiHostPlugin() {
       if (existsSync(distAssetsDir)) {
         rmSync(rootAssetsDir, { recursive: true, force: true });
         cpSync(distAssetsDir, rootAssetsDir, { recursive: true });
-      }
-      const distWorkletsDir = join(outDir, 'worklets');
-      const rootWorkletsDir = join(rootDir, 'worklets');
-      if (existsSync(distWorkletsDir)) {
-        rmSync(rootWorkletsDir, { recursive: true, force: true });
-        cpSync(distWorkletsDir, rootWorkletsDir, { recursive: true });
       }
     }
   };

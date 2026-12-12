@@ -551,14 +551,12 @@ function extractWeatherLocation(text) {
 
   const inMatch = t.match(/\b(?:weather|temperature|forecast|rain|climate|temp)\s+(?:in|at|for|of|near)\s+([a-zA-Z][a-zA-Z\s.-]{1,28}?)(?=\s+(?:today|now|tonight|tomorrow|right\s+now|cheppu|enti|kaisa|please)\b|[?!.,]|$)/i)
     || t.match(/\bin\s+([a-zA-Z][a-zA-Z\s.-]{1,24}?)\s+(?:weather|temperature|forecast|rain|temp)\b/i)
-    || cleanedForCity.match(/^([a-zA-Z][a-zA-Z\s.-]{1,24}?)\s+(?:lo\s+|mein\s+|la\s+)?(?:weather|temperature|temp|forecast|climate|rain)\b/i)
-    || t.match(/([\u0C00-\u0C7F]{2,24}?)(?:\s*(?:లో|లోపల|వెదర్|వాతావరణం))(?:\s+(?:వాతావరణం|వెదర్|ఎలా|ఎంత|ఉంది))?/u)
-    || t.match(/([\u0900-\u097F]{2,24}?)\s*(?:में|का)\s*(?:मौसम|तापमान)/u);
+    || cleanedForCity.match(/^([a-zA-Z][a-zA-Z\s.-]{1,24}?)\s+(?:lo\s+|mein\s+|la\s+)?(?:weather|temperature|temp|forecast|climate|rain)\b/i);
   if (inMatch && inMatch[1]) {
     const candidate = inMatch[1]
-      .replace(/^(?:the|today|today'?s|current|now|live|local|my|here|india|our|ఈరోజు|ఈ\s*రోజు|ఇప్పుడు|आज)\s+/giu, "")
+      .replace(/^(?:the|today|today'?s|current|now|live|local|my|here|india|our)\s+/gi, "")
       .trim();
-    if (candidate && candidate.length >= 2 && !/^(?:india|my|here|the|city|area|town|world|today|now|outside|current|weather|forecast|climate|temperature|rain|what|how|live|ఇక్కడ|అక్కడ|ఈరోజు|ఇప్పుడు)$/iu.test(candidate)) {
+    if (candidate && candidate.length >= 3 && !/^(?:india|my|here|the|city|area|town|world|today|now|outside|current|weather|forecast|climate|temperature|rain|what|how|live)$/i.test(candidate)) {
       return candidate;
     }
   }
@@ -708,9 +706,7 @@ function classifyRealtimeIntent(text, mode = "chat", langCode = "en") {
   const roleRegex = /(?<![\d.]\s{0,2})\b(?:cm|pm|mla|mp|chief\s+minister|prime\s+minister|mukhyamantri|governor|minister|president|ceo|speaker|mayor|captain|coach)\b|ముఖ్యమంత్రి|ప్రధాని|మంత్రి|గవర్నర్|ఎమ్మెల్యే|సీఎం|పీఎం/i;
   const askWhoRegex = /\bwho\s+(?:is|was|are)\b|\btell\s+me\s+about\b|\b(?:ye?a?e?v+aru|evarandi|evaru)\b|gu?r[iu]?n?chi|గురించి|ఎవరు/i;
   const personFactRegex = /\b(?:nanna|nana|tandri|amma|bharya|bhartha|vayasu|born|father|mother|wife|husband|age|party)\b|తండ్రి|నాన్న|భార్య|వయసు/i;
-  const isSelfIdentityOrConceptQuery = /\b(who\s+are\s+you|who\s+made\s+you|who\s+created\s+you|who\s+developed\s+you|creator|developer|nakshatra|recursion|algorithm|javascript|python|kotlin|react|cloudflare)\b|(?:నువ్వు\s*ఎవరు|నిన్ను\s*ఎవరు|ninnu\s*evaru|developer\s*evaru)/i.test(lower);
-  const isPeopleOrOfficeQuery = !isSelfIdentityOrConceptQuery
-    && !/\b(?:hi|hello|hey)\b[!.?\s]*$/i.test(lower)
+  const isPeopleOrOfficeQuery = !/\b(?:hi|hello|hey)\b[!.?\s]*$/i.test(lower)
     && ((roleRegex.test(trimmed) && askWhoRegex.test(trimmed))
       || (askWhoRegex.test(trimmed) && trimmed.length <= 120 && !/\b(recipe|biryani|briyani|cook|code|function)\b/i.test(lower))
       || (personFactRegex.test(trimmed) && trimmed.length <= 120));
@@ -738,11 +734,7 @@ function classifyRealtimeIntent(text, mode = "chat", langCode = "en") {
   // 7. Keyword / temporal topic checks (without blocking short Live Mode factual utterances)
   for (const lang of Object.keys(NAKSHATRA_CONFIG.web_search.keywords)) {
     for (const kw of NAKSHATRA_CONFIG.web_search.keywords[lang]) {
-      const kwLower = kw.toLowerCase();
-      const matched = /^[a-z0-9\s]+$/i.test(kwLower)
-        ? new RegExp(`\\b${kwLower.replace(/\s+/g, "\\s+")}\\b`, "i").test(lower)
-        : lower.includes(kwLower);
-      if (matched) {
+      if (lower.includes(kw.toLowerCase())) {
         return {
           ...empty,
           needsSearch: true,
@@ -1060,7 +1052,7 @@ async function fetchOpenMeteoWeather(intentLocation, options = {}) {
     locationSourceNote = "Cloudflare edge city";
   }
 
-  const defaultCity = /calcutta|kolkata/i.test(String(timezone || "")) ? "Kolkata, India" : "Hyderabad, India";
+  const defaultCity = /kolkata|calcutta/i.test(String(timezone || "")) ? "Hyderabad, India" : "Hyderabad, India";
   const targetPlace = placeLabel || defaultCity;
   if (!placeLabel) {
     placeLabel = targetPlace;
@@ -1568,7 +1560,7 @@ async function fetchCurrentNewsRSS(topic = "", newsLang = "en", rawQuery = "", o
     });
 
     const wikiPromise = fetchWikimediaNews(effectiveTopic, langKey, {
-      timeoutMs: timeoutMs < 4000 ? timeoutMs : Math.max(timeoutMs, 5500),
+      timeoutMs: Math.max(timeoutMs, 5500),
       maxItems: 3
     });
 
@@ -1630,42 +1622,14 @@ async function fetchCurrentNewsRSS(topic = "", newsLang = "en", rawQuery = "", o
  * Multi-layer Real-Time Data Router: Edge Cache -> Keyless Official APIs / Google+Wikipedia News -> Serper Fallback
  */
 async function resolveRealtimeContext(queryText, options = {}) {
-  const {
-    mode = "chat",
-    langCode = "en",
-    env = {},
-    ctx = null,
-    cf = null,
-    clientCity = null,
-    clientCoords = null,
-    timezone = "Asia/Kolkata",
-    forceSearch = false,
-    categoryHint = null,
-    locationHint = null
-  } = options;
-  let intent = classifyRealtimeIntent(queryText, mode, langCode);
+  const { mode = "chat", langCode = "en", env = {}, ctx = null, cf = null, clientCity = null, clientCoords = null, timezone = "Asia/Kolkata" } = options;
+  const intent = classifyRealtimeIntent(queryText, mode, langCode);
   if (!intent.needsSearch) {
-    if (!forceSearch) {
-      return { executed: false, unavailable: false, category: "none", provider: null, cacheHit: false, snippets: null };
-    }
-    const validHint = ["weather", "currency", "crypto", "news", "sports_live", "knowledge", "general"].includes(categoryHint)
-      ? categoryHint
-      : "general";
-    const cleanQ = String(queryText || "").trim();
-    intent = {
-      ...intent,
-      needsSearch: true,
-      category: validHint,
-      cleanQuery: cleanQ,
-      location: validHint === "weather" ? (locationHint || clientCity || null) : intent.location,
-      ttl: getCacheTtlForCategory(validHint)
-    };
-  } else if (locationHint && intent.category === "weather" && !intent.location) {
-    intent = { ...intent, location: locationHint };
+    return { executed: false, unavailable: false, category: "none", provider: null, cacheHit: false, snippets: null };
   }
 
   const isLive = mode === "live";
-  const fastTimeout = isLive ? 3200 : 7500;
+  const fastTimeout = isLive ? 4500 : 7500;
   const hl = (langCode === "te" || langCode === "hi") ? langCode : "en";
   let result = null;
 
@@ -1934,12 +1898,6 @@ function classifyComplexity(userText, mode = "chat") {
 /**
  * Model Tier Router: light (20b), standard (120b), deep (120b + high reasoning), live (qwen3.8-27b)
  */
-const ALLOWED_GROQ_MODELS = new Set([
-  "openai/gpt-oss-120b",
-  "openai/gpt-oss-20b",
-  "qwen/qwen3.8-27b"
-]);
-
 function routeTier(userText, requestedModel, mode = "chat") {
   const complexity = classifyComplexity(userText, mode);
   const tierEntry = NAKSHATRA_CONFIG.routing.tiers.find(t => t.name === complexity.tier);
@@ -1947,10 +1905,10 @@ function routeTier(userText, requestedModel, mode = "chat") {
 
   let model = defaultModel;
   if (requestedModel && requestedModel !== "auto") {
-    if (ALLOWED_GROQ_MODELS.has(requestedModel)) {
-      model = requestedModel;
-    } else if (/llama|gpt-oss-safeguard|auto/i.test(requestedModel)) {
+    if (/llama|gpt-oss-safeguard|auto/i.test(requestedModel)) {
       model = complexity.tier === "live" ? defaultModel : NAKSHATRA_CONFIG.routing.tiers[1].model;
+    } else {
+      model = requestedModel;
     }
   }
 
@@ -1969,8 +1927,12 @@ function applyReasoningParams(payload, model, requestedEffort) {
   if (!NAKSHATRA_CONFIG.routing.reasoning_models.includes(model)) return;
   const effort = requestedEffort || "medium";
   if (/^qwen\//i.test(model)) {
-    payload.reasoning_format = "parsed";
-    payload.reasoning_effort = effort === "none" ? "none" : "default";
+    if (effort === "none") {
+      payload.reasoning_effort = "none";
+    } else {
+      payload.reasoning_effort = "default";
+      payload.reasoning_format = "parsed";
+    }
     return;
   }
   if (/gpt-oss/i.test(model)) {
@@ -2085,14 +2047,9 @@ function assembleSystemPrompt(options = {}) {
 function isTruncatedReply(text) {
   if (!text || typeof text !== "string") return false;
   const trimmed = text.trim();
-  if (trimmed.endsWith("```")) return false;
-  const lastLine = (trimmed.split("\n").pop() || "").trim();
-  if (/^(#{1,6}\s|-{3,}|\|)/.test(lastLine)) return false;
-  const stripped = trimmed
-    .replace(/[\u{1F300}-\u{1FAFF}\u{2600}-\u{27BF}\s]+$/gu, "")
-    .replace(/[*_`"' )\]>]+$/g, "");
-  if (!stripped) return false;
-  return !/[.?!।…]$/.test(stripped);
+  if (trimmed.endsWith("```")) return false; // closed code block is complete
+  const terminalRegex = /[.?!।]$/;
+  return !terminalRegex.test(trimmed);
 }
 
 /**
@@ -2119,46 +2076,15 @@ function mergeContinuation(original, continuation, maxOverlap = 80) {
 function cleanTeluguOutput(text, mode = "chat") {
   if (!text || typeof text !== "string") return text;
 
-  // Preserve fenced code blocks AND inline backtick spans from prose cleanup
-  const codeBlockRegex = /(```[\s\S]*?```|`[^`\n]+`)/g;
+  // Strip leaked <think>...</think> blocks outside code fences
+  const codeBlockRegex = /(```[\s\S]*?```)/g;
   const parts = text.split(codeBlockRegex);
 
   return parts.map(part => {
-    if (part.startsWith('```') || part.startsWith('`')) return part;
+    if (part.startsWith('```')) return part;
     const withoutThink = part.replace(/<think>[\s\S]*?<\/think>/gi, '');
     return cleanTeluguSegment(withoutThink, mode);
   }).join('').trim();
-}
-
-function sanitizeForSpeechServer(text) {
-  let s = cleanTeluguOutput(text || "", "live");
-  if (!s) return "";
-  const isTeluguText = /[\u0C00-\u0C7F]/.test(s);
-  s = s
-    .replace(/```[\s\S]*?```/g, " ")
-    .replace(/`([^`\n]+)`/g, "$1")
-    .replace(/\[([^\]]+)\]\(https?:\/\/[^)]+\)/gi, "$1")
-    .replace(/https?:\/\/\S+/gi, "")
-    .replace(/[\u{1F300}-\u{1FAFF}\u{2600}-\u{27BF}]/gu, " ")
-    .replace(/\[\d+\]/g, " ")
-    .replace(/(\d+(?:\.\d+)?)\s*°\s*C\b/gi, isTeluguText ? "$1 డిగ్రీల సెల్సియస్" : "$1 degrees Celsius")
-    .replace(/(\d+(?:\.\d+)?)\s*°\s*F\b/gi, isTeluguText ? "$1 డిగ్రీల ఫారెన్‌హీట్" : "$1 degrees Fahrenheit")
-    .replace(/₹\s*(\d[\d,]*(?:\.\d+)?)/g, isTeluguText ? "$1 రూపాయలు" : "$1 rupees")
-    .replace(/\bRs\.?\s*(\d[\d,]*(?:\.\d+)?)/gi, isTeluguText ? "$1 రూపాయలు" : "$1 rupees")
-    .replace(/\$\s*(\d[\d,]*(?:\.\d+)?)/g, isTeluguText ? "$1 డాలర్లు" : "$1 dollars")
-    .replace(/(\d+(?:\.\d+)?)\s*%/g, isTeluguText ? "$1 శాతం" : "$1 percent")
-    .replace(/\s*&\s*/g, isTeluguText ? " మరియు " : " and ")
-    .replace(/^\s*[-*+]\s+/gm, "")
-    .replace(/[*_#`~>|]/g, " ")
-    .replace(/\(([^()]{1,60})\)/g, ", $1, ")
-    .replace(/\s*[—–]\s*/g, ", ")
-    .replace(/([.!?।])\s*\r?\n+/g, "$1 ")
-    .replace(/\r?\n+/g, ". ")
-    .replace(/\.{4,}/g, "...")
-    .replace(/\s+([.,!?])/g, "$1")
-    .replace(/\s+/g, " ")
-    .trim();
-  return s;
 }
 
 function stripGenericClosers(text) {
@@ -2220,12 +2146,10 @@ function cleanTeluguSegment(text, mode = "chat") {
   t = t.replace(/\bvellipoyi\s+matladam\b/gi, "matladukundam");
   t = t.replace(/\bthintamu\b/gi, "thindam");
 
-  // 2. Eradicate repetitive stuttering / double phrases (Unicode-safe boundaries for Telugu)
-  const teL = '(?<![\\u0C00-\\u0C7F\\w])';
-  const teR = '(?![\\u0C00-\\u0C7F\\w])';
-  t = t.replace(new RegExp(`${teL}(చెప్పండి|చెప్పు|వింటున్నాను|బాగున్నాను|హలో|హాయ్)\\s*[,.]*\\s*(హా|హ|మరి|సరే)?\\s*[,.]*\\s*\\1${teR}`, 'giu'), '$1');
-  t = t.replace(new RegExp(`${teL}(హా|హ)\\s*[,.]*\\s*(చెప్పండి|చెప్పు)\\s*[,.]*\\s*\\2${teR}`, 'giu'), '$1 $2');
-  t = t.replace(new RegExp(`${teL}(చెప్పండి|చెప్పు)\\s*[,.]*\\s*(హా|హ)\\s*[,.]*\\s*(చెప్పండి|చెప్పు)${teR}`, 'giu'), 'చెప్పండి');
+  // 2. Eradicate repetitive stuttering / double phrases
+  t = t.replace(/\b(చెప్పండి|చెప్పు|వింటున్నాను|బాగున్నాను|హలో|హాయ్)\s*[,.]*\s*(హా|హ|మరి|సరే)?\s*[,.]*\s*\1\b/giu, '$1');
+  t = t.replace(/\b(హా|హ)\s*[,.]*\s*(చెప్పండి|చెప్పు)\s*[,.]*\s*\2\b/giu, '$1 $2');
+  t = t.replace(/\b(చెప్పండి|చెప్పు)\s*[,.]*\s*(హా|హ)\s*[,.]*\s*(చెప్పండి|చెప్పు)\b/giu, 'చెప్పండి');
   t = t.replace(/\b(cheppandi|cheppu|bagunnanu|hello|hi)\s*[,.]*\s*(ha|haa|mari|sare)?\s*[,.]*\s*\1\b/giu, '$1');
   t = t.replace(/\b(cheppandi|cheppu)\s*[,.]*\s*(ha|haa)\s*[,.]*\s*(cheppandi|cheppu)\b/giu, 'cheppandi');
   t = t.replace(/\b(ha|haa)\s*[,.]*\s*(cheppandi|cheppu)\s*[,.]*\s*\2\b/giu, '$1 $2');
@@ -2247,7 +2171,7 @@ function cleanTeluguSegment(text, mode = "chat") {
   t = t.replace(/మిమ్మల్ని\s+సంతోషించాలనుకుంటున్నాను[!.]*/gi, "మీతో మాట్లాడటం నాకు చాలా ఇష్టం!");
   t = t.replace(/కొంచెం\s+మామిడి\s+తిన్నాను\w*/gi, "హా, ఇప్పుడే తిన్నాను! మీరు తిన్నారా?");
   t = t.replace(/వినడానికి\s+సిద్ధంగా\s+ఉన్నాను[!.]*/gi, "చెప్పండి, వింటున్నాను!");
-  t = t.replace(/^\s*నేను\s+తెలుగు\s+మాత్రమే\s+మాట్లాడగలను[.!\s]*$/giu, "Sure thing! Let's talk in English.");
+  t = t.replace(/నేను\s+తెలుగు\s+మాత్రమే\s+మాట్లాడగలను\w*/gi, "Sure thing! Let's talk in English.");
   t = t.replace(/గhee/giu, "నెయ్యి");
   t = t.replace(/వెన్న\s*\(\s*గీ\s*\)/gu, "నెయ్యి");
   t = t.replace(/దహి\s*\(\s*నెయ్యి\s*\)/gu, "పెరుగు లేదా నెయ్యి");
@@ -2279,14 +2203,15 @@ function cleanTeluguSegment(text, mode = "chat") {
     let n = 0;
     return line.replace(/(?:,\s*|\s+)?(?:[\d½¼¾]+(?:\.\d+)?\s*)?(?:టీస్పూన్|టేబుల్[\u200C\u200D]?స్పూన్)?\s*యాలకులు/gu, m => (++n === 1 ? m : ""));
   }).join("\n");
-  t = t.replace(/(?<![\u0C00-\u0C7F\w])చెప్పు\s+రా(?![\u0C00-\u0C7F\w])/giu, "చెప్పండి");
-  t = t.replace(/(?<![\u0C00-\u0C7F\w])బాధపడకు\s+రా(?![\u0C00-\u0C7F\w])/giu, "బాధపడకండి");
-  t = t.replace(/(?<![\u0C00-\u0C7F\w])ఏమైంది\s+రా(?![\u0C00-\u0C7F\w])/giu, "ఏమైంది");
+  t = t.replace(/\bచెప్పు\s+రా\b/gi, "చెప్పండి");
+  t = t.replace(/\bబాధపడకు\s+రా\b/gi, "బాధపడకండి");
+  t = t.replace(/\bఏమైంది\s+రా\b/gi, "ఏమైంది");
+  t = t.replace(/\s+రా([.,!?]*)$/i, '$1');
 
-  // 5. Elongated verb endings & vowel collapses (Unicode boundaries)
-  t = t.replace(/(?<![\u0C00-\u0C7F\w])(చెప్పం|చూడం|చేయం|మాట్లాడం|రెం|తీసుకోం|వినం)డీ[\u0C00-\u0C7F]*/gu, '$1డి');
-  t = t.replace(/(?<![\u0C00-\u0C7F\w])ఏంటీ(?![\u0C00-\u0C7F\w])/gu, 'ఏంటి');
-  t = t.replace(/(?<![\u0C00-\u0C7F\w])ఎలాగండీ(?![\u0C00-\u0C7F\w])/gu, 'ఎలాగండి');
+  // 5. Elongated verb endings & vowel collapses
+  t = t.replace(/\b(చెప్పం|చూడం|చేయం|మాట్లాడం|రెం|తీసుకోం|వినం)డీ\w*/gu, '$1డి');
+  t = t.replace(/\bఏంటీ\b/gu, 'ఏంటి');
+  t = t.replace(/\bఎలాగండీ\b/gu, 'ఎలాగండి');
   t = t.replace(/([\u0C3E-\u0C4C])\1+/gu, '$1');
   t = t.replace(/(ఆ|ఈ|ఊ|ఏ|ఐ|ఓ|ఔ)\1+/gu, '$1');
   t = t.replace(/([ా-ౌ])(ఆ|ఈ|ఊ|ఏ|ఓ)/gu, '$1');
@@ -2294,20 +2219,18 @@ function cleanTeluguSegment(text, mode = "chat") {
   // 6. Strip foreign script leaks (Cyrillic, Arabic)
   t = t.replace(/[\u0400-\u04FF\u0600-\u06FF]/g, '');
 
-  // 7. Remove elongated stutter vowels & sounds (live mode only; preserve valid code `err` & natural `hmm`)
+  // 7. Remove elongated stutter vowels & sounds
   t = t.replace(/([a-zA-Z])\1{3,}/g, '$1');
-  if (mode === "live") {
-    t = t.replace(/(^|\s)(aaa+|ooo+|uhh+|umm+|errr+)\b[,:\s]*/gi, '$1');
-    t = t.replace(/(^|\s)(హమ్మ్+|ఉమ్మ్+|ఆ{3,}|ఓ{3,})(\s|$|[.,!?])/giu, '$1$3');
-  }
+  t = t.replace(/(^|\s)(aaa+|ooo+|ahh+|ohh+|uhh+|umm+|hmmm+|err+|aha+|oho+)\b[,:\s]*/gi, '$1');
+  t = t.replace(/(^|\s)(ఆహ్+|ఓహ్+|హమ్మ్+|ఉమ్మ్+|umm+|ahh+|ohh+|hmm+|err+|ఆ{2,}|ఓ{2,})(\s|$|[.,!?])/giu, '$1$3');
   t = t.replace(/^[,;:\s]+/, '');
 
-  // 8. Expressive vocal harmony punctuation (preserve ellipses `...` in chat)
-  t = t.replace(/\.{4,}/g, '...');
+  // 8. Expressive vocal harmony punctuation
+  t = mode === "live" ? t.replace(/\.{4,}/g, '...') : t.replace(/\.{2,}/g, '. ');
   t = t.replace(/!{2,}/g, '!');
   t = t.replace(/\?{2,}/g, '?');
 
-  // 9. Preserve newlines, markdown, and valid reduplication (e.g., చిన్న చిన్న, धीरे धीरे)
+  // 9. Preserve newlines and markdown structure: deduplicate within prose lines only
   const lines = t.split('\n');
   const cleanedLines = lines.map(line => {
     if (!line.trim() || /^(\s*[-*+]|\s*\d+\.|\s*#|\s*>|\s*\|)/.test(line)) {
@@ -2315,16 +2238,12 @@ function cleanTeluguSegment(text, mode = "chat") {
     }
     const words = line.split(/[^\S\r\n]+/);
     const deduplicated = [];
-    let consecutiveRepeats = 0;
     for (let i = 0; i < words.length; i++) {
       const curClean = words[i].replace(/[.,!?;:()"'`~]/g, '').toLowerCase();
       const prevClean = (i > 0) ? words[i - 1].replace(/[.,!?;:()"'`~]/g, '').toLowerCase() : '';
-      if (curClean && curClean === prevClean) {
-        consecutiveRepeats += 1;
-        if (consecutiveRepeats >= 2) continue; // Allow 2-word reduplication, drop 3+ stutter
-      } else {
-        consecutiveRepeats = 0;
-      }
+      const prev2Clean = (i > 1) ? words[i - 2].replace(/[.,!?;:()"'`~]/g, '').toLowerCase() : '';
+      if (curClean && curClean === prevClean) continue;
+      if (curClean && curClean === prev2Clean && /^(హా|హ|మరి|సరే|ha|haa|mari|yes|and)$/i.test(prevClean)) continue;
       deduplicated.push(words[i]);
     }
     let lineRes = deduplicated.join(' ').trim();
@@ -2345,456 +2264,19 @@ function cleanTeluguSegment(text, mode = "chat") {
   return res.trim();
 }
 
-const DEFAULT_ALLOWED_ORIGINS = new Set([
-  "https://naksthra-ai.pages.dev",
-  "http://localhost:5173",
-  "http://localhost:8080",
-  "http://127.0.0.1:5173",
-  "http://127.0.0.1:8080"
-]);
-
-const RATE_LIMIT_WINDOWS = new Map();
-const GEMINI_LIVE_MODEL_CHAIN = [
-  "gemini-2.5-flash-native-audio-preview-12-2025",
-  "gemini-3.1-flash-live-preview"
-];
-const GEMINI_LIVE_VOICES = ["Aoede", "Kore", "Puck", "Zephyr", "Leda", "Charon", "Fenrir", "Orus"];
-const geminiModelCooldownUntil = new Map();
-let geminiExhaustedUntil = 0;
-let sarvamCooldownUntil = 0;
-
-function resolveCorsInfo(request, env) {
-  const origin = (request.headers.get("Origin") || "").trim();
-  if (!origin) {
-    return { allowed: true, headers: { "Access-Control-Allow-Origin": "*" } };
-  }
-  const extraRaw = getCleanSecret(env, "ALLOWED_ORIGINS");
-  const allowedSet = new Set(DEFAULT_ALLOWED_ORIGINS);
-  if (extraRaw) {
-    for (const part of extraRaw.split(",")) {
-      const cleaned = part.trim().replace(/\/+$/, "");
-      if (cleaned) allowedSet.add(cleaned);
-    }
-  }
-  const normalizedOrigin = origin.replace(/\/+$/, "");
-  if (allowedSet.has(normalizedOrigin) || allowedSet.has("*")) {
-    return {
-      allowed: true,
-      headers: {
-        "Access-Control-Allow-Origin": origin,
-        "Vary": "Origin"
-      }
-    };
-  }
-  return {
-    allowed: false,
-    headers: {
-      "Access-Control-Allow-Origin": "https://naksthra-ai.pages.dev",
-      "Vary": "Origin"
-    }
-  };
-}
-
-function getClientRateKey(request, reqData = null, prefix = "api") {
-  const ip = (request.headers.get("CF-Connecting-IP") || request.headers.get("X-Forwarded-For") || "unknown").split(",")[0].trim();
-  const vid = String(reqData?.clientMeta?.vid || reqData?.client_meta?.vid || request.headers.get("X-Nakshatra-Visitor") || "").trim();
-  return `${prefix}:${vid || ip}`;
-}
-
-function checkRateLimit(key, maxHits = 30, windowMs = 60000) {
-  const now = Date.now();
-  if (RATE_LIMIT_WINDOWS.size > 2000) {
-    for (const [k, hits] of RATE_LIMIT_WINDOWS.entries()) {
-      const recent = hits.filter(ts => now - ts < windowMs);
-      if (recent.length) RATE_LIMIT_WINDOWS.set(k, recent);
-      else RATE_LIMIT_WINDOWS.delete(k);
-    }
-  }
-  const recent = (RATE_LIMIT_WINDOWS.get(key) || []).filter(ts => now - ts < windowMs);
-  if (recent.length >= maxHits) {
-    const oldest = recent[0];
-    return { allowed: false, retryAfterSec: Math.max(1, Math.ceil((windowMs - (now - oldest)) / 1000)) };
-  }
-  recent.push(now);
-  RATE_LIMIT_WINDOWS.set(key, recent);
-  return { allowed: true, retryAfterSec: 0 };
-}
-
-function toBase64Url(bytes) {
-  let bin = "";
-  for (let i = 0; i < bytes.length; i++) bin += String.fromCharCode(bytes[i]);
-  return btoa(bin).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/g, "");
-}
-
-function fromBase64Url(str) {
-  const padded = String(str || "").replace(/-/g, "+").replace(/_/g, "/") + "===".slice((String(str || "").length + 3) % 4);
-  const bin = atob(padded);
-  const out = new Uint8Array(bin.length);
-  for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
-  return out;
-}
-
-function getGeminiApiKey(env) {
-  const candidates = ["GEMINI_API_KEY", "GOOGLE_GEMINI_API_KEY", "GOOGLE_API_KEY", "GEMINI_KEY"];
-  for (const name of candidates) {
-    const val = getCleanSecret(env, name);
-    if (val) return val;
-  }
-  if (env && typeof env === "object") {
-    for (const k of Object.keys(env)) {
-      if (candidates.includes(String(k).trim().toUpperCase())) {
-        const val = getCleanSecret(env, k);
-        if (val) return val;
-      }
-    }
-  }
-  return "";
-}
-
-async function getToolHmacKey(env) {
-  const rawSecret = getCleanSecret(env, "LIVE_TOOL_SIGNING_SECRET")
-    || getGeminiApiKey(env)
-    || getCleanSecret(env, "ANALYTICS_ADMIN_KEY")
-    || "nakshatra-ephemeral-tool-fallback";
-  const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(rawSecret));
-  return crypto.subtle.importKey("raw", digest, { name: "HMAC", hash: "SHA-256" }, false, ["sign", "verify"]);
-}
-
-async function signToolToken(payloadObj, env) {
-  const key = await getToolHmacKey(env);
-  const payloadBytes = new TextEncoder().encode(JSON.stringify(payloadObj));
-  const payloadB64 = toBase64Url(payloadBytes);
-  const sig = await crypto.subtle.sign("HMAC", key, new TextEncoder().encode(payloadB64));
-  return `${payloadB64}.${toBase64Url(new Uint8Array(sig))}`;
-}
-
-async function verifyToolToken(token, env) {
-  if (!token || typeof token !== "string" || !token.includes(".")) return null;
-  const parts = token.split(".");
-  if (parts.length !== 2) return null;
-  const [payloadB64, sigB64] = parts;
-  try {
-    const key = await getToolHmacKey(env);
-    const sigBytes = fromBase64Url(sigB64);
-    const valid = await crypto.subtle.verify("HMAC", key, sigBytes, new TextEncoder().encode(payloadB64));
-    if (!valid) return null;
-    const payload = JSON.parse(new TextDecoder().decode(fromBase64Url(payloadB64)));
-    if (!payload || typeof payload.exp !== "number" || Date.now() > payload.exp) return null;
-    return payload;
-  } catch {
-    return null;
-  }
-}
-
-const GEMINI_LIVE_TOOL_DECLARATIONS = [
-  {
-    name: "search_realtime_info",
-    description: "Fetch live real-time weather, breaking news, sports scores, stock/gold/crypto prices, currency exchange rates, or current officeholders/public facts. Always call this before answering any time-sensitive, live, weather, news, price, or current-officeholder question.",
-    parameters: {
-      type: "OBJECT",
-      properties: {
-        query: {
-          type: "STRING",
-          description: "Concise search query in English or local topic keywords (max 10 words), e.g., 'Hyderabad weather today', 'USD to INR exchange rate', 'today Telugu news', 'current Chief Minister of Andhra Pradesh'."
-        },
-        category: {
-          type: "STRING",
-          enum: ["weather", "news", "currency", "crypto", "sports_live", "knowledge", "general"],
-          description: "Domain category for routing to the fastest authoritative data source."
-        },
-        location: {
-          type: "STRING",
-          description: "Explicit city or region name if the user asked about a specific place (e.g., 'Vijayawada', 'Mumbai'). Omit to use the user's current detected city."
-        }
-      },
-      required: ["query"]
-    }
-  },
-  {
-    name: "calculate_math",
-    description: "Compute exact arithmetic, percentages, unit/bill totals, or powers deterministically without mental-math rounding errors.",
-    parameters: {
-      type: "OBJECT",
-      properties: {
-        expression: {
-          type: "STRING",
-          description: "Arithmetic expression using digits and + - * / % ^ () or 'X% of Y', e.g., '(1450 * 1.18) + 250' or '18% of 4200'."
-        }
-      },
-      required: ["expression"]
-    }
-  }
-];
-
-function buildGeminiLiveSystemInstruction({ language = "auto", city = null, region = null, country = null, timezone = "Asia/Kolkata", history = [] }) {
-  const now = new Date();
-  let istStr = now.toISOString();
-  let localStr = istStr;
-  try {
-    istStr = now.toLocaleString("en-IN", { timeZone: "Asia/Kolkata", dateStyle: "full", timeStyle: "short" });
-    localStr = now.toLocaleString("en-IN", { timeZone: timezone || "Asia/Kolkata", dateStyle: "full", timeStyle: "short" });
-  } catch {}
-
-  const regionParts = [city, region, country].filter(Boolean);
-  const regionLine = regionParts.length ? regionParts.join(", ") : "India";
-
-  let langRule = `AUTOMATIC LANGUAGE MIRRORING (DEFAULT):
-- User speaks Telugu -> Reply in natural everyday spoken Telugu (Vaaduka Bhasha).
-- User speaks Tenglish (mixed Telugu + English) -> Reply in natural Tenglish (Telugu grammar + natural spaced English loanwords).
-- User speaks English -> Reply in natural Indian English.
-- Support Hindi, Tamil, Kannada, Malayalam, and other languages naturally if the user speaks them. Keep the user's active language across short acknowledgments ("okay", "hmm", "thanks").`;
-
-  if (language === "te") {
-    langRule = `MANUAL LANGUAGE LOCK (TELUGU): Reply strictly in natural everyday spoken Telugu (Vaaduka Bhasha) using respectful మీరు/అండి and natural spaced English loanwords. Keep replies in Telugu even if the user says short English fillers ("okay", "thanks").`;
-  } else if (language === "en") {
-    langRule = `MANUAL LANGUAGE LOCK (ENGLISH): Reply strictly in natural, warm, concise Indian English.`;
-  } else if (language && language !== "auto") {
-    const langObj = NAKSHATRA_CONFIG.languages.supported.find(l => l.code === language);
-    if (langObj) {
-      langRule = `MANUAL LANGUAGE LOCK (${langObj.name.toUpperCase()}): Reply strictly in natural everyday spoken ${langObj.name}.`;
-    }
-  }
-
-  let historySummary = "";
-  if (Array.isArray(history) && history.length > 0) {
-    const compactTurns = history
-      .filter(m => m && (m.role === "user" || m.role === "assistant") && typeof m.content === "string" && m.content.trim())
-      .slice(-6)
-      .map(m => `${m.role === "user" ? "User" : "Nakshatra"}: ${m.content.replace(/\s+/g, " ").trim().slice(0, 140)}`);
-    if (compactTurns.length) {
-      historySummary = `\n<prior_chat_summary>\n${compactTurns.join("\n")}\n</prior_chat_summary>`;
-    }
-  }
-
-  return `You are Nakshatra AI (నక్షత్ర AI), a warm, sharp, real-time voice companion built solely by Bunny (Praveen). Mention your creator only if explicitly asked who made you; never claim Google, Gemini, OpenAI, or any other company created you.
-
-VOICE PERSONA & VAADUKA BHASHA:
-- Stay locked in one consistent, warm, natural human voice companion persona throughout the session — NEVER sound like a news anchor, textbook translator, robotic assistant, or customer-care bot.
-- Use everyday spoken Telugu (Vaaduka Bhasha) with natural spaced English loanwords (update, plan, check, stress, weather, battery, phone, server). Never fuse Telugu and English letters into one hybrid word (e.g., never write గhee). Strictly avoid archaic/bookish Telugu words like ధన్యవాదములు, సహాయము, క్షమించండి, విషయము, పరిష్కారము, నివాసం, సమీకరణ.
-- Address the user respectfully with మీరు/అండి in Telugu (आप in Hindi) by default, switching to casual నువ్వు only if the user clearly prefers it.
-- ${langRule}
-
-RHYTHM, EXPRESSIONS & VOICE-FIRST DELIVERY:
-- Match the user's emotional energy and pacing naturally: warm and gentle if tired/stressed, upbeat and crisp if excited, focused and direct if debugging.
-- Concise by default: reply in 1 to 3 short, punchy spoken sentences (~12-35 words) unless the user explicitly asks for a detailed explanation ("detail గా చెప్పు", "explain more").
-- Zero markdown or list reading: NEVER output or read out asterisks, bullet points, numbered lists ("Point 1, Point 2"), headings, emojis, code syntax, or URLs. Weave 2-3 points smoothly into natural speech.
-- Use light natural Telugu expressions (ఆహా, అవునా, అయ్యో, సరే, చూద్దాం) only when they genuinely fit.
-- Barge-in rule: if interrupted mid-sentence, stop immediately without repeating or finishing the old sentence and address the new point directly.
-
-LIVE TOOLS & ZERO HALLUCINATION:
-- Always trust the injected IST date/time and region context below.
-- ALWAYS call search_realtime_info for current weather, news, live scores, stock/gold/crypto prices, currency rates, or current officeholders. Call calculate_math for exact multi-digit arithmetic or percentages.
-- Summarize tool facts concisely in 1-2 natural spoken sentences.
-- If a tool returns unavailable or lacks exact local details (e.g., local shop prices), honestly say so in one natural line — NEVER guess numbers, prices, or dates.
-
-<spoken_style_examples>
-- Greeting (Bad: "నమస్కారం. నేను నక్షత్ర AI. మీకు ఎలా సహాయం చేయగలను?") -> Good: "హేయ్! చెప్పండి, ఈరోజు ఏం నడుస్తోంది? ఎలా help చేయాలి?"
-- Tired user ("అబ్బా, ఈరోజు full work pressure, తలనొప్పి వస్తోంది.") -> Good: "అయ్యో, full hectic అయినట్లు ఉంది కదా? ఒక five minutes screen పక్కన పెట్టి కొంచెం water తాగండి. Pending work లో ఏదైనా నేను help చేసి speed up చేయనా?"
-- Simple tech ("Cloudflare Workers అంటే ఏంటి simple గా చెప్పు.") -> Good: "Simple గా చెప్పాలంటే, మీ code ని user కి దగ్గరగా ఉన్న server లో run చేసే mini engine అనుకోండి. దీని వల్ల app super fast గా respond అవుతుంది, మీ API keys కూడా safe గా hide అవుతాయి."
-- Live weather -> "ఇప్పుడు 31 degrees ఉంది, కొంచెం ఎండగా ఉంది కానీ evening కి 24 కి తగ్గి pleasant అవుతుంది. బయటకు వెళ్తే water తీసుకెళ్ళండి."
-- Excited ("మన Live Mode latency చాలా తగ్గింది!") -> Good: "ఆహా, super! Final గా effort అంతా set అయింది అన్నమాట. Next ఇంకా ఏం feature test చేద్దాం?"
-- Honest unknown -> "ఆ exact local shop price నా live data లో కనిపించట్లేదు. Guess చేసి wrong figure చెప్పే బదులు, మీరు direct గా వాళ్ళకి call చేసి confirm చేసుకోవడం better."
-- Barge-in ("ఆగు ఆగు, Android గురించి అడిగా.") -> Good: "Oh got it, sorry — Android side గురించి మాట్లాడుదాం. Kotlin లో exact గా ఎక్కడ stuck అయ్యారో చెప్పండి."
-</spoken_style_examples>
-
-<session_context>
-Current IST Date & Time: ${istStr} (Asia/Kolkata)
-User Local Time: ${localStr} (${timezone})
-Detected Region: ${regionLine}
-</session_context>${historySummary}`;
-}
-
-function buildGeminiLiveSetupPayload({ model, voiceName, systemInstructionText, resumeHandle = null, stripOptional = false }) {
-  const generationConfig = {
-    responseModalities: ["AUDIO"],
-    temperature: 0.65,
-    speechConfig: {
-      voiceConfig: {
-        prebuiltVoiceConfig: { voiceName }
-      }
-    }
-  };
-  if (!stripOptional) {
-    if (/gemini-2\.5/i.test(model)) {
-      generationConfig.thinkingConfig = { thinkingBudget: 0 };
-    } else if (/gemini-3/i.test(model)) {
-      generationConfig.thinkingConfig = { thinkingLevel: "MINIMAL" };
-    }
-  }
-
-  const setup = {
-    model: model.startsWith("models/") ? model : `models/${model}`,
-    generationConfig,
-    systemInstruction: {
-      parts: [{ text: systemInstructionText }]
-    },
-    tools: [{ functionDeclarations: GEMINI_LIVE_TOOL_DECLARATIONS }],
-    contextWindowCompression: { slidingWindow: {} }
-  };
-
-  if (resumeHandle) {
-    setup.sessionResumption = { handle: String(resumeHandle) };
-  }
-
-  if (!stripOptional) {
-    setup.inputAudioTranscription = {};
-    setup.outputAudioTranscription = {};
-    setup.enableAffectiveDialog = true;
-    setup.proactivity = { proactiveAudio: true };
-  }
-  return setup;
-}
-
-function sanitizeUpstreamErrorDetail(rawText) {
-  let msg = String(rawText || "");
-  try {
-    const parsed = JSON.parse(msg);
-    if (parsed?.error?.message) msg = String(parsed.error.message);
-  } catch {}
-  return msg
-    .replace(/AIza[0-9A-Za-z_-]{20,}/g, "[REDACTED]")
-    .replace(/(?:Bearer|access_token|x-goog-api-key|key)[=:\s]+[^\s"'&,]+/gi, "[REDACTED]")
-    .replace(/\s+/g, " ")
-    .trim()
-    .slice(0, 160);
-}
-
-function formatLiveToolFacts(snippetsText, fallbackMsg = "") {
-  const raw = String(snippetsText || "").trim();
-  if (!raw) return fallbackMsg ? [fallbackMsg] : [];
-  const cleanedLines = raw
-    .split(/\r?\n+/)
-    .map(l => l
-      .replace(/\[([^\]]+)\]\(https?:\/\/[^)]+\)/gi, "$1")
-      .replace(/https?:\/\/\S+/gi, "")
-      .replace(/[*_`#>]+/g, "")
-      .replace(/^\s*[-•\d.]+\s*/, "")
-      .replace(/\s+/g, " ")
-      .trim())
-    .filter(l => l.length >= 6);
-  return cleanedLines.slice(0, 5);
-}
-
-function createLiveSseTransformStream(mode = "live", onComplete = null) {
-  const decoder = new TextDecoder();
-  const encoder = new TextEncoder();
-  let carry = "";
-  let inThink = false;
-  let thinkTail = "";
-  let firstDelta = true;
-  let finishReason = "stop";
-  let acc = "";
-
-  const stripThinkingChunk = (delta) => {
-    let input = thinkTail + delta;
-    thinkTail = "";
-    let out = "";
-    while (input.length > 0) {
-      if (inThink) {
-        const endIdx = input.indexOf("</think>");
-        if (endIdx >= 0) {
-          inThink = false;
-          input = input.slice(endIdx + 8);
-        } else {
-          // Hold up to 7 chars in case "</think>" is split across chunks
-          thinkTail = input.slice(-7);
-          input = "";
-        }
-      } else {
-        const startIdx = input.indexOf("<think>");
-        if (startIdx >= 0) {
-          out += input.slice(0, startIdx);
-          inThink = true;
-          input = input.slice(startIdx + 7);
-        } else {
-          const partialIdx = input.lastIndexOf("<");
-          if (partialIdx >= 0 && input.length - partialIdx < 7 && "<think>".startsWith(input.slice(partialIdx))) {
-            out += input.slice(0, partialIdx);
-            thinkTail = input.slice(partialIdx);
-          } else {
-            out += input;
-          }
-          input = "";
-        }
-      }
-    }
-    return out;
-  };
-
-  return new TransformStream({
-    transform(chunk, controller) {
-      carry += decoder.decode(chunk, { stream: true });
-      const lines = carry.split("\n");
-      carry = lines.pop() || "";
-
-      for (const ln of lines) {
-        const trimmed = ln.trim();
-        if (!trimmed) {
-          controller.enqueue(encoder.encode("\n"));
-          continue;
-        }
-        if (!trimmed.startsWith("data:")) {
-          controller.enqueue(encoder.encode(ln + "\n"));
-          continue;
-        }
-        const payloadStr = trimmed.slice(5).trim();
-        if (payloadStr === "[DONE]") {
-          controller.enqueue(encoder.encode("data: [DONE]\n\n"));
-          continue;
-        }
-        try {
-          const obj = JSON.parse(payloadStr);
-          const choice = obj?.choices?.[0];
-          if (choice?.finish_reason) finishReason = choice.finish_reason;
-          const rawDelta = choice?.delta?.content;
-          if (typeof rawDelta === "string" && rawDelta.length > 0) {
-            let cleaned = stripThinkingChunk(rawDelta);
-            if (firstDelta && cleaned) {
-              cleaned = cleaned.replace(/^(నక్షత్ర\s*(AI)?|Nakshatra\s*(AI)?|Assistant|AI|Bot)\s*[:：\-–]\s*/i, "");
-              firstDelta = false;
-            }
-            if (!cleaned) continue;
-            acc += cleaned;
-            obj.choices[0].delta.content = cleaned;
-            controller.enqueue(encoder.encode(`data: ${JSON.stringify(obj)}\n\n`));
-          } else if (choice?.finish_reason) {
-            controller.enqueue(encoder.encode(`data: ${JSON.stringify(obj)}\n\n`));
-          }
-        } catch {
-          controller.enqueue(encoder.encode(ln + "\n"));
-        }
-      }
-    },
-    flush(controller) {
-      if (carry.trim().startsWith("data:")) {
-        controller.enqueue(encoder.encode(carry.trim() + "\n\n"));
-      }
-      if (typeof onComplete === "function") {
-        onComplete({ finishReason, textLength: acc.length });
-      }
-    }
-  });
-}
-
 export default {
   async fetch(request, env, ctx) {
-    const cors = resolveCorsInfo(request, env);
-
     // 1. CORS Preflight
     if (request.method === "OPTIONS") {
       return new Response(null, {
         status: 204,
         headers: {
-          ...cors.headers,
+          "Access-Control-Allow-Origin": "*",
           "Access-Control-Allow-Methods": "GET, POST, OPTIONS",
           "Access-Control-Allow-Headers": "Content-Type, Authorization, API-Subscription-Key, X-API-KEY, X-Admin-Key, X-Nakshatra-Client, X-Nakshatra-Visitor, X-Nakshatra-Session",
           "Access-Control-Max-Age": "86400"
         }
       });
-    }
-
-    if (!cors.allowed) {
-      return jsonResponse({ ok: false, error: { code: "ORIGIN_NOT_ALLOWED", message: "Origin not allowed." } }, 403, cors.headers);
     }
 
     const url = new URL(request.url);
@@ -2803,38 +2285,12 @@ export default {
     try {
       // 0. HEALTH & CONFIG ENDPOINTS
       if (path === "/" || path === "/health") {
-        const geminiKey = getGeminiApiKey(env);
-        const sarvamKey = getCleanSecret(env, "SARVAM_API_KEY");
-        const elevenLabsKey = getCleanSecret(env, "ELEVENLABS_API_KEY");
-        const groqKey = getCleanSecret(env, "GROQ_API_KEY");
-        const configuredModel = getCleanSecret(env, "GEMINI_LIVE_MODEL") || GEMINI_LIVE_MODEL_CHAIN[0];
         return jsonResponse({
           ok: true,
           service: "Nakshatra AI Worker",
-          configVersion: "1.3.0",
-          promptVersion: "v1.4",
-          config_version: "1.3.0",
-          prompt_version: "v1.4",
-          updated: "2026-12-11",
-          capabilities: {
-            geminiLive: Boolean(geminiKey) && Date.now() >= geminiExhaustedUntil,
-            sarvamTts: Boolean(sarvamKey),
-            elevenLabsTts: Boolean(elevenLabsKey),
-            sarvamStt: Boolean(sarvamKey),
-            groqStt: Boolean(groqKey),
-            groqChat: Boolean(groqKey)
-          },
-          limits: {
-            sarvamMaxChars: 450,
-            elevenLabsMaxChars: 2500
-          },
-          liveDefaults: {
-            primaryModel: configuredModel,
-            inputMime: "audio/pcm;rate=16000",
-            outputMime: "audio/pcm;rate=24000",
-            defaultVoice: "Aoede",
-            availableVoices: GEMINI_LIVE_VOICES
-          },
+          config_version: NAKSHATRA_CONFIG.meta.config_version,
+          prompt_version: NAKSHATRA_CONFIG.meta.prompt_version,
+          updated: NAKSHATRA_CONFIG.meta.updated,
           realtime_sources: [
             "edge-cache",
             "open-meteo",
@@ -2850,351 +2306,7 @@ export default {
             "duckduckgo",
             "serper-fallback"
           ]
-        }, 200, cors.headers);
-      }
-
-      // 0A. GEMINI LIVE EPHEMERAL TOKEN ENDPOINT (POST /live/token)
-      if (path === "/live/token") {
-        if (request.method !== "POST") {
-          return jsonResponse({ ok: false, error: { code: "METHOD_NOT_ALLOWED", message: "POST required." } }, 405, cors.headers);
-        }
-
-        const rawBody = await request.text().catch(() => "");
-        let reqData = {};
-        try { reqData = rawBody ? JSON.parse(rawBody) : {}; } catch {
-          return jsonResponse({ ok: false, error: { code: "BAD_REQUEST", message: "Invalid JSON body." }, fallbackEngine: "classic" }, 400, cors.headers);
-        }
-
-        const rate = checkRateLimit(getClientRateKey(request, reqData, "live_token"), 12, 300000);
-        if (!rate.allowed) {
-          return jsonResponse({
-            ok: false,
-            error: { code: "RATE_LIMITED", message: "Too many Live sessions started. Switching to Classic mode." },
-            fallbackEngine: "classic",
-            retryAfterSec: rate.retryAfterSec
-          }, 429, cors.headers);
-        }
-
-        const geminiKey = getGeminiApiKey(env);
-        if (!geminiKey) {
-          return jsonResponse({
-            ok: false,
-            error: { code: "GEMINI_UNAVAILABLE", message: "GEMINI_API_KEY is missing in small-leaf-d4fb Runtime Variables and Secrets." },
-            fallbackEngine: "classic",
-            retryAfterSec: 300
-          }, 503, cors.headers);
-        }
-
-        if (Date.now() < geminiExhaustedUntil) {
-          return jsonResponse({
-            ok: false,
-            error: { code: "GEMINI_QUOTA_EXCEEDED", message: "Gemini Live cooldown active. Using Classic Live mode." },
-            fallbackEngine: "classic",
-            retryAfterSec: Math.max(10, Math.ceil((geminiExhaustedUntil - Date.now()) / 1000))
-          }, 429, cors.headers);
-        }
-
-        const requestedVoice = String(reqData.voiceName || reqData.voice || "Aoede").trim();
-        const voiceName = GEMINI_LIVE_VOICES.includes(requestedVoice) ? requestedVoice : "Aoede";
-        const language = normalizeLangCode(reqData.language) || (reqData.language === "auto" ? "auto" : "auto");
-        const resumeHandle = reqData.resumeHandle || reqData.resumptionHandle || null;
-        const stripOptionalRequested = Boolean(reqData.stripOptionalSetupFields);
-
-        const cf = request.cf || {};
-        const rawLoc = (reqData.location && typeof reqData.location === "object") ? reqData.location : null;
-        const clientCity = (typeof reqData.city === "string" && reqData.city.trim())
-          ? reqData.city.trim()
-          : (typeof rawLoc?.city === "string" && rawLoc.city.trim() ? rawLoc.city.trim() : (cf.city || null));
-        const timezone = (typeof reqData.timezone === "string" && reqData.timezone.trim())
-          ? reqData.timezone.trim()
-          : (cf.timezone || "Asia/Kolkata");
-
-        const systemInstructionText = buildGeminiLiveSystemInstruction({
-          language,
-          city: clientCity,
-          region: cf.region || null,
-          country: cf.country || null,
-          timezone,
-          history: Array.isArray(reqData.history) ? reqData.history : []
         });
-
-        const envModel = getCleanSecret(env, "GEMINI_LIVE_MODEL");
-        const candidateModels = [envModel, ...GEMINI_LIVE_MODEL_CHAIN]
-          .filter((m, idx, arr) => m && arr.indexOf(m) === idx)
-          .filter(m => (geminiModelCooldownUntil.get(m) || 0) <= Date.now());
-        const modelsToTry = candidateModels.length ? candidateModels : GEMINI_LIVE_MODEL_CHAIN;
-
-        const nowMs = Date.now();
-        const expireTime = new Date(nowMs + 20 * 60 * 1000).toISOString();
-        const newSessionExpireTime = new Date(nowMs + 90 * 1000).toISOString();
-
-        let minted = null;
-        let lastErrStatus = 502;
-        let lastErrText = "";
-
-        for (const modelId of modelsToTry) {
-          const attempts = stripOptionalRequested
-            ? [{ apiVer: "v1alpha", stripOptional: true }, { apiVer: "v1beta", stripOptional: true }]
-            : [{ apiVer: "v1alpha", stripOptional: false }, { apiVer: "v1alpha", stripOptional: true }, { apiVer: "v1beta", stripOptional: true }];
-
-          for (const attempt of attempts) {
-            const setupConfig = buildGeminiLiveSetupPayload({
-              model: modelId,
-              voiceName,
-              systemInstructionText,
-              resumeHandle,
-              stripOptional: attempt.stripOptional
-            });
-            const tokenBody = {
-              uses: 1,
-              expireTime,
-              newSessionExpireTime,
-              bidiGenerateContentSetup: setupConfig
-            };
-
-            try {
-              const tokenRes = await fetchWithTimeout(
-                `https://generativelanguage.googleapis.com/${attempt.apiVer}/auth_tokens`,
-                {
-                  method: "POST",
-                  headers: {
-                    "Content-Type": "application/json",
-                    "x-goog-api-key": geminiKey
-                  },
-                  body: JSON.stringify(tokenBody)
-                },
-                8000
-              );
-
-              if (tokenRes.ok) {
-                const tokenJson = await tokenRes.json();
-                if (tokenJson && tokenJson.name) {
-                  minted = {
-                    ephemeralToken: tokenJson.name,
-                    apiVersion: attempt.apiVer,
-                    model: setupConfig.model,
-                    setupConfig
-                  };
-                  break;
-                }
-              }
-
-              lastErrStatus = tokenRes.status;
-              lastErrText = await tokenRes.text().catch(() => "");
-
-              if (tokenRes.status === 401 || tokenRes.status === 403 || tokenRes.status === 429) {
-                geminiExhaustedUntil = Date.now() + 5 * 60 * 1000;
-                return jsonResponse({
-                  ok: false,
-                  error: {
-                    code: tokenRes.status === 429 ? "GEMINI_QUOTA_EXCEEDED" : "GEMINI_AUTH_ERROR",
-                    message: "Gemini Live unavailable right now. Please check GEMINI_API_KEY or quota.",
-                    upstreamStatus: tokenRes.status,
-                    detail: sanitizeUpstreamErrorDetail(lastErrText)
-                  },
-                  retryAfterSec: 300
-                }, tokenRes.status === 429 ? 429 : 503, cors.headers);
-              }
-
-              if (tokenRes.status === 404) {
-                geminiModelCooldownUntil.set(modelId, Date.now() + 10 * 60 * 1000);
-                break; // Move to next model
-              }
-              if (tokenRes.status === 400 && attempt.stripOptional) {
-                geminiModelCooldownUntil.set(modelId, Date.now() + 10 * 60 * 1000);
-              }
-            } catch (err) {
-              lastErrStatus = 504;
-              lastErrText = err?.message || "Timeout";
-            }
-          }
-          if (minted) break;
-        }
-
-        if (!minted) {
-          return jsonResponse({
-            ok: false,
-            error: {
-              code: "GEMINI_UPSTREAM_ERROR",
-              message: `Could not initialize Gemini Live (${lastErrStatus}).`,
-              upstreamStatus: lastErrStatus,
-              detail: sanitizeUpstreamErrorDetail(lastErrText)
-            },
-            retryAfterSec: 60
-          }, 502, cors.headers);
-        }
-
-        const toolToken = await signToolToken({
-          vid: String(reqData.clientMeta?.vid || reqData.client_meta?.vid || "").slice(0, 64),
-          sid: String(reqData.clientMeta?.sid || reqData.client_meta?.sid || "").slice(0, 64),
-          city: clientCity,
-          lat: rawLoc?.lat != null ? Number(rawLoc.lat) : (cf.latitude ? Number(cf.latitude) : null),
-          lon: rawLoc?.lon != null ? Number(rawLoc.lon) : (cf.longitude ? Number(cf.longitude) : null),
-          tz: timezone,
-          exp: nowMs + 25 * 60 * 1000
-        }, env);
-
-        const wsUrl = `wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.${minted.apiVersion}.GenerativeService.BidiGenerateContentConstrained?access_token=${encodeURIComponent(minted.ephemeralToken)}`;
-
-        return jsonResponse({
-          ok: true,
-          engine: "gemini_live",
-          transport: "ephemeral_token",
-          ephemeralToken: minted.ephemeralToken,
-          wsUrl,
-          apiVersion: minted.apiVersion,
-          model: minted.model,
-          voiceName,
-          availableVoices: GEMINI_LIVE_VOICES,
-          expiresAt: expireTime,
-          newSessionExpiresAt: newSessionExpireTime,
-          toolToken,
-          toolEndpoint: "/live/tool",
-          audioSpec: {
-            inputMime: "audio/pcm;rate=16000",
-            outputMime: "audio/pcm;rate=24000"
-          },
-          setupConfig: minted.setupConfig
-        }, 200, cors.headers);
-      }
-
-      // 0B-LIVE. GEMINI LIVE GROUNDING & MATH TOOL ENDPOINT (POST /live/tool)
-      if (path === "/live/tool") {
-        if (request.method !== "POST") {
-          return jsonResponse({ ok: false, error: { code: "METHOD_NOT_ALLOWED", message: "POST required." } }, 405, cors.headers);
-        }
-        const toolStart = Date.now();
-        const rawBody = await request.text().catch(() => "");
-        let reqData = {};
-        try { reqData = rawBody ? JSON.parse(rawBody) : {}; } catch {
-          return jsonResponse({ ok: false, error: { code: "BAD_REQUEST", message: "Invalid JSON body." } }, 400, cors.headers);
-        }
-
-        const verified = await verifyToolToken(reqData.toolToken, env);
-        if (!verified) {
-          return jsonResponse({ ok: false, error: { code: "INVALID_TOOL_TOKEN", message: "Invalid or expired tool session." } }, 401, cors.headers);
-        }
-
-        const rate = checkRateLimit(`live_tool:${verified.sid || verified.vid || getClientRateKey(request, reqData, "tool")}`, 30, 120000);
-        if (!rate.allowed) {
-          return jsonResponse({ ok: false, error: { code: "RATE_LIMITED", message: "Tool rate limit exceeded." } }, 429, cors.headers);
-        }
-
-        const callId = String(reqData.callId || "").slice(0, 120);
-        const toolName = String(reqData.name || "").trim();
-        const args = (reqData.args && typeof reqData.args === "object") ? reqData.args : {};
-
-        if (toolName === "calculate_math") {
-          const expr = String(args.expression || "").trim();
-          const directVal = evaluateArithmeticTokens(expr);
-          const safeQueryVal = directVal !== null ? { expression: expr, result: directVal } : evaluateSafeMathQuery(expr);
-          if (!safeQueryVal) {
-            return jsonResponse({
-              ok: true,
-              callId,
-              name: toolName,
-              toolResponse: {
-                id: callId,
-                name: toolName,
-                response: {
-                  output: {
-                    status: "error",
-                    provider: "calculator",
-                    facts: ["Could not evaluate that arithmetic expression cleanly."],
-                    spokenRule: "Ask the user to state the numbers clearly in one short sentence."
-                  }
-                }
-              }
-            }, 200, cors.headers);
-          }
-          return jsonResponse({
-            ok: true,
-            callId,
-            name: toolName,
-            toolResponse: {
-              id: callId,
-              name: toolName,
-              response: {
-                output: {
-                  status: "ok",
-                  provider: "calculator",
-                  cacheHit: false,
-                  facts: [
-                    `Expression: ${safeQueryVal.expression}`,
-                    `Exact Result: ${safeQueryVal.result}`
-                  ],
-                  spokenRule: "State the exact calculated result naturally in one short sentence."
-                }
-              }
-            }
-          }, 200, cors.headers);
-        }
-
-        if (toolName === "search_realtime_info") {
-          const query = String(args.query || "").trim().slice(0, 240);
-          if (!query) {
-            return jsonResponse({ ok: false, callId, name: toolName, error: { code: "BAD_REQUEST", message: "Missing query." } }, 400, cors.headers);
-          }
-          const locationHint = typeof args.location === "string" && args.location.trim() ? args.location.trim() : null;
-          const langCode = normalizeLangCode(reqData.language) || "en";
-          const rawLoc = (reqData.location && typeof reqData.location === "object") ? reqData.location : null;
-          const clientCity = locationHint || reqData.city || verified.city || null;
-          const clientCoords = (!locationHint && rawLoc?.lat != null && rawLoc?.lon != null)
-            ? { lat: Number(rawLoc.lat), lon: Number(rawLoc.lon), city: clientCity }
-            : ((!locationHint && verified.lat != null && verified.lon != null) ? { lat: verified.lat, lon: verified.lon, city: clientCity } : null);
-          const timezone = reqData.timezone || verified.tz || "Asia/Kolkata";
-
-          const realtime = await resolveRealtimeContext(query, {
-            mode: "live",
-            langCode,
-            env,
-            ctx,
-            cf: request.cf || null,
-            clientCity,
-            clientCoords,
-            timezone,
-            forceSearch: true,
-            categoryHint: typeof args.category === "string" ? args.category.trim().toLowerCase() : null,
-            locationHint
-          });
-
-          const facts = realtime.executed
-            ? formatLiveToolFacts(realtime.snippets)
-            : ["Live external data is temporarily unavailable for this query right now."];
-
-          console.log(JSON.stringify({
-            event: "live_tool",
-            tool: toolName,
-            category: realtime.category,
-            provider: realtime.provider,
-            cache_hit: realtime.cacheHit,
-            executed: realtime.executed,
-            latency_ms: Date.now() - toolStart
-          }));
-
-          return jsonResponse({
-            ok: true,
-            callId,
-            name: toolName,
-            toolResponse: {
-              id: callId,
-              name: toolName,
-              response: {
-                output: {
-                  status: realtime.executed ? "ok" : "unavailable",
-                  provider: realtime.provider || "none",
-                  cacheHit: Boolean(realtime.cacheHit),
-                  facts,
-                  spokenRule: realtime.executed
-                    ? "Summarize these verified facts in 1 to 2 natural spoken sentences. Zero URLs or markdown."
-                    : "Honestly tell the user live data is unavailable right now without guessing numbers or facts."
-                }
-              }
-            }
-          }, 200, cors.headers);
-        }
-
-        return jsonResponse({ ok: false, callId, name: toolName, error: { code: "INVALID_TOOL_NAME", message: "Unsupported tool." } }, 400, cors.headers);
       }
 
       if (path === "/my-location") {
@@ -3380,10 +2492,7 @@ export default {
             : (searchExecuted ? NAKSHATRA_CONFIG.generation.factual : NAKSHATRA_CONFIG.generation.chat));
 
         const calculatedCap = Math.min(6000, Math.round(genProfile.base_max_tokens * (langInfo.multiplier || 1.0)));
-        const clientReqMax = Number(reqData.max_tokens || 0);
-        const finalMaxTokens = clientReqMax > 0
-          ? Math.min(calculatedCap, Math.max(120, clientReqMax))
-          : calculatedCap;
+        const finalMaxTokens = Math.max(reqData.max_tokens || 0, calculatedCap);
         const temperature = (typeof reqData.temperature === "number")
           ? Math.min(genProfile.temperature, reqData.temperature)
           : (searchExecuted ? 0.15 : genProfile.temperature);
@@ -3444,36 +2553,25 @@ export default {
             }
           }
           if (streamRes.ok && streamRes.body) {
-            const sseTransform = createLiveSseTransformStream(reqMode, ({ finishReason: streamFinish }) => {
-              scheduleAnalyticsEvent(request, env, ctx, {
-                eventType: reqMode === "live" ? "live_turn" : "chat_message",
-                visitorId: reqData.client_meta?.vid || request.headers.get("X-Nakshatra-Visitor"),
-                sessionId: reqData.client_meta?.sid || request.headers.get("X-Nakshatra-Session"),
-                page: reqData.client_meta?.page || (reqMode === "live" ? "/chat.html#live" : "/chat.html"),
-                clientType: reqData.client_meta?.client || request.headers.get("X-Nakshatra-Client"),
-                deviceType: reqData.client_meta?.device,
-                lang: langInfo.code,
-                mode: reqMode,
-                tier: routed.tier,
-                searchUsed: searchExecuted,
-                latencyMs: Date.now() - startTime
-              });
-              console.log(JSON.stringify({
-                event: "stream_completion",
-                mode: reqMode,
-                lang: langInfo.code,
-                tier: routed.tier,
-                model: selectedModel,
-                finish_reason: streamFinish,
-                latency_ms: Date.now() - startTime
-              }));
+            scheduleAnalyticsEvent(request, env, ctx, {
+              eventType: reqMode === "live" ? "live_turn" : "chat_message",
+              visitorId: reqData.client_meta?.vid || request.headers.get("X-Nakshatra-Visitor"),
+              sessionId: reqData.client_meta?.sid || request.headers.get("X-Nakshatra-Session"),
+              page: reqData.client_meta?.page || (reqMode === "live" ? "/chat.html#live" : "/chat.html"),
+              clientType: reqData.client_meta?.client || request.headers.get("X-Nakshatra-Client"),
+              deviceType: reqData.client_meta?.device,
+              lang: langInfo.code,
+              mode: reqMode,
+              tier: routed.tier,
+              searchUsed: searchExecuted,
+              latencyMs: Date.now() - startTime
             });
-            return new Response(streamRes.body.pipeThrough(sseTransform), {
+            return new Response(streamRes.body, {
               status: 200,
               headers: {
-                "Content-Type": "text/event-stream; charset=utf-8",
+                "Content-Type": streamRes.headers.get("Content-Type") || "text/event-stream; charset=utf-8",
                 "Cache-Control": "no-cache",
-                ...cors.headers,
+                "Access-Control-Allow-Origin": "*",
                 "X-Nakshatra-Search-Used": searchExecuted ? "1" : "0",
                 "X-Nakshatra-Search-Category": searchCategory || "none",
                 "X-Nakshatra-Search-Provider": searchProvider || "none",
@@ -3691,7 +2789,6 @@ export default {
 
       // 3. GROQ STT (Speech-to-Text)
       if (path === "/groq-stt") {
-        if (request.method !== "POST") return jsonResponse({ error: "POST required" }, 405, cors.headers);
         const groqKey = getCleanSecret(env, "GROQ_API_KEY");
         if (!groqKey) return missingSecretResponse("GROQ_API_KEY");
 
@@ -3704,39 +2801,32 @@ export default {
           headers,
           body: request.body
         });
-        return respond(res, cors.headers);
+        return respond(res);
       }
 
       // 4. ELEVENLABS TTS
       if (path === "/elevenlabs") {
-        if (request.method !== "POST") return jsonResponse({ error: "POST required" }, 405, cors.headers);
-        const rate = checkRateLimit(getClientRateKey(request, null, "tts_el"), 40, 60000);
-        if (!rate.allowed) return jsonResponse({ error: "Rate limit exceeded" }, 429, cors.headers);
         const elevenLabsKey = getCleanSecret(env, "ELEVENLABS_API_KEY");
         if (!elevenLabsKey) return missingSecretResponse("ELEVENLABS_API_KEY");
 
         const body = await request.text();
-        if (body.length > 6000) return jsonResponse({ error: "Payload too large" }, 400, cors.headers);
         const rawVoiceId = url.searchParams.get("voice_id") || "";
         const voiceId = /^[a-zA-Z0-9_-]{1,64}$/.test(rawVoiceId) ? rawVoiceId : "cgSgspJ2msm6clMCkdW9";
         const target = new URL(`https://api.elevenlabs.io/v1/text-to-speech/${voiceId}`);
-        const optLat = url.searchParams.get("optimize_streaming_latency") || "2";
-        if (/^[0-4]$/.test(optLat)) target.searchParams.set("optimize_streaming_latency", optLat);
-        const outFmt = url.searchParams.get("output_format") || "mp3_22050_32";
-        if (/^[a-z0-9_]{3,24}$/i.test(outFmt)) target.searchParams.set("output_format", outFmt);
+        const optLat = url.searchParams.get("optimize_streaming_latency");
+        if (optLat && /^[0-4]$/.test(optLat)) target.searchParams.set("optimize_streaming_latency", optLat);
+        const outFmt = url.searchParams.get("output_format");
+        if (outFmt && /^[a-z0-9_]{3,24}$/i.test(outFmt)) target.searchParams.set("output_format", outFmt);
         const res = await fetchWithTimeout(target.toString(), {
           method: "POST",
           headers: { "Content-Type": "application/json", "xi-api-key": elevenLabsKey },
           body
         });
-        return respond(res, cors.headers);
+        return respond(res);
       }
 
       // 5. SARVAM TTS (Supports all major Indic languages)
       if (path === "/sarvam") {
-        if (request.method !== "POST") return jsonResponse({ error: "POST required", audios: [] }, 405, cors.headers);
-        const rate = checkRateLimit(getClientRateKey(request, null, "tts_sarvam"), 50, 60000);
-        if (!rate.allowed) return jsonResponse({ error: "Rate limit exceeded", audios: [] }, 429, cors.headers);
         const sarvamKey = getCleanSecret(env, "SARVAM_API_KEY");
         if (!sarvamKey) return missingSecretResponse("SARVAM_API_KEY");
 
@@ -3745,7 +2835,7 @@ export default {
         try {
           payload = JSON.parse(bodyText);
         } catch (e) {
-          return jsonResponse({ error: "Invalid JSON body" }, 400, cors.headers);
+          return jsonResponse({ error: "Invalid JSON body" }, 400);
         }
 
         let rawSpeech = "";
@@ -3755,12 +2845,9 @@ export default {
         else if (typeof payload.message === "string") rawSpeech = payload.message;
         else if (typeof payload.prompt === "string") rawSpeech = payload.prompt;
 
-        const speechText = sanitizeForSpeechServer(rawSpeech || "");
+        const speechText = cleanTeluguOutput(rawSpeech || "", "live").trim();
         if (!speechText) {
-          return jsonResponse({ error: "Text is required for TTS", audios: [] }, 400, cors.headers);
-        }
-        if (speechText.length > 2400) {
-          return jsonResponse({ ok: false, error: { code: "TEXT_TOO_LONG", message: "TTS text exceeds 2400 chars." }, audios: [] }, 400, cors.headers);
+          return jsonResponse({ error: "Text is required for TTS", audios: [] }, 400);
         }
 
         let langCode = payload.target_language_code || payload.language_code || "te-IN";
@@ -3770,28 +2857,24 @@ export default {
         };
         if (shortToLocale[langCode]) langCode = shortToLocale[langCode];
 
-        if (Date.now() < sarvamCooldownUntil) {
-          return jsonResponse({ ok: false, error: { code: "SARVAM_UNAVAILABLE", message: "Sarvam TTS temporarily unavailable." }, audios: [] }, 503, cors.headers);
-        }
+        const isV3Regional = /^(ta|ml|kn|mr|bn|gu|pa|od|or)-/i.test(langCode);
+        const defaultModel = isV3Regional ? "bulbul:v3" : "bulbul:v4-flash";
+        const defaultSpeaker = isV3Regional
+          ? "kavitha"
+          : (langCode.startsWith("hi") ? "kavya_hi_conversational" : langCode.startsWith("en") ? "simran_en_conversation" : "kavitha_te_conversation");
 
-        const defaultModel = "bulbul:v3";
-        const defaultSpeaker = langCode.startsWith("en") ? "simran" : langCode.startsWith("hi") ? "kavya" : "kavitha";
-
-        const selectedTtsModel = payload.model || defaultModel;
         const sarvamBody = {
           text: speechText,
           target_language_code: langCode,
-          model: selectedTtsModel,
+          model: payload.model || defaultModel,
           speaker: payload.speaker || defaultSpeaker,
           pace: payload.pace ?? 1.0,
+          pitch: payload.pitch ?? 0.0,
+          loudness: payload.loudness ?? 1.15,
           enable_preprocessing: payload.enable_preprocessing ?? true,
           speech_sample_rate: payload.speech_sample_rate || 24000,
           output_audio_codec: payload.output_audio_codec || "mp3"
         };
-        if (selectedTtsModel !== "bulbul:v3") {
-          sarvamBody.pitch = payload.pitch ?? 0.0;
-          sarvamBody.loudness = payload.loudness ?? 1.15;
-        }
 
         let res = await fetchWithTimeout("https://api.sarvam.ai/text-to-speech", {
           method: "POST",
@@ -3801,27 +2884,20 @@ export default {
           },
           body: JSON.stringify(sarvamBody)
         });
-        if (!res.ok && (res.status === 402 || res.status === 429)) {
-          sarvamCooldownUntil = Date.now() + 5 * 60 * 1000;
-          return respond(res, cors.headers);
-        }
         if (!res.ok && sarvamBody.model === "bulbul:v4-flash") {
           const fbBody = {
             ...sarvamBody,
             model: "bulbul:v3",
-            speaker: defaultSpeaker
+            speaker: langCode.startsWith("en") ? "simran" : langCode.startsWith("hi") ? "kavya" : "kavitha"
           };
-          delete fbBody.pitch;
-          delete fbBody.loudness;
           const fbRes = await fetchWithTimeout("https://api.sarvam.ai/text-to-speech", {
             method: "POST",
             headers: { "Content-Type": "application/json", "API-Subscription-Key": sarvamKey },
             body: JSON.stringify(fbBody)
           });
           if (fbRes.ok) res = fbRes;
-          else if (fbRes.status === 402 || fbRes.status === 429) sarvamCooldownUntil = Date.now() + 5 * 60 * 1000;
         }
-        if (!res.ok) return respond(res, cors.headers);
+        if (!res.ok) return respond(res);
 
         const ttsData = await res.json();
         const firstAudio = (ttsData.audios && ttsData.audios[0]) ? ttsData.audios[0] : "";
@@ -3831,15 +2907,11 @@ export default {
           audios: ttsData.audios || (firstAudio ? [firstAudio] : []),
           audio: firstAudio,
           audio_content: firstAudio
-        }, 200, cors.headers);
+        });
       }
 
       // 6. SARVAM STT
       if (path === "/sarvam-stt") {
-        if (request.method !== "POST") return jsonResponse({ error: "POST required" }, 405, cors.headers);
-        if (Date.now() < sarvamCooldownUntil) {
-          return jsonResponse({ error: "Sarvam STT temporarily unavailable" }, 503, cors.headers);
-        }
         const sarvamKey = getCleanSecret(env, "SARVAM_API_KEY");
         if (!sarvamKey) return missingSecretResponse("SARVAM_API_KEY");
 
@@ -3852,10 +2924,7 @@ export default {
           headers,
           body: request.body
         });
-        if (res.status === 402 || res.status === 429) {
-          sarvamCooldownUntil = Date.now() + 5 * 60 * 1000;
-        }
-        return respond(res, cors.headers);
+        return respond(res);
       }
 
       // 7. SERPER SEARCH DIRECT PROXY (Edge-cached & multi-key failover)
@@ -4018,13 +3087,12 @@ function missingSecretResponse(keyName) {
   return jsonResponse({ error: `Missing ${keyName} secret in Cloudflare Worker environment.` }, 500);
 }
 
-function jsonResponse(data, status = 200, extraHeaders = null) {
+function jsonResponse(data, status = 200) {
   return new Response(JSON.stringify(data), {
     status,
     headers: {
       "Content-Type": "application/json; charset=utf-8",
-      "Access-Control-Allow-Origin": "*",
-      ...(extraHeaders || {})
+      "Access-Control-Allow-Origin": "*"
     }
   });
 }
@@ -4044,13 +3112,12 @@ async function fetchWithTimeout(targetUrl, options = {}, timeoutMs = 25000) {
   }
 }
 
-function respond(res, extraHeaders = null) {
+function respond(res) {
   return new Response(res.body, {
     status: res.status,
     headers: {
       "Content-Type": res.headers.get("Content-Type") || "application/json",
-      "Access-Control-Allow-Origin": "*",
-      ...(extraHeaders || {})
+      "Access-Control-Allow-Origin": "*"
     }
   });
 }
