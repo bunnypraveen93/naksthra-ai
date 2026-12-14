@@ -316,7 +316,7 @@ export function useChatSession({ showErrorToast, ensurePlaybackUnlocked }) {
         }
         if (isHowTo) {
           deepNotes.push(
-            `[HOW-TO & RECIPE STEP VERIFICATION]\n1. Check real-world step dependency order (prep -> cook -> finish) and ensure NO critical step or ingredient is skipped.\n2. Check practical culinary/technical accuracy (soaking times, heat settings, marination, pan prep — spread dosa batter with the back of a ladle in concentric spirals rather than swirling the pan, liquid ratios, drain steps, low-flame/tawa dum).\n3. Use numbered sequential steps (1., 2., 3.) with real action headings — NEVER print literal placeholder text like "Bold Lead-in" or mix Telugu+English letters in one word.`
+            `[HOW-TO & INTERACTIVE RECIPE COACH]\n1. For recipes: unless the user explicitly asks for the full recipe at once, list the needed ingredients first, then give ONLY Step 1 (e.g., wash & soak basmati rice 30 mins) and ask them to reply once done so you can start the next step together.\n2. When they reply ("done", "nanpettina", "next"), give ONLY the next chronological step cleanly with realistic quantities and low/medium/high flame.\n3. Never mix Telugu+English letters inside one word or print literal placeholder labels like "Bold Lead-in".`
           );
         }
         const deepGuard = deepNotes.length ? `\n\n${deepNotes.join('\n\n')}` : '';
@@ -332,7 +332,7 @@ export function useChatSession({ showErrorToast, ensurePlaybackUnlocked }) {
 
         if (sessionId !== activeChatSessionRef.current) return true;
 
-        const fallback = currentLanguageRef.current === 'en' ? "Hey, what's on your mind?" : 'హాయ్! ఏంటి విశేషాలు?';
+        const fallback = currentLanguageRef.current === 'en' ? "Hey, what's up?" : 'హేయ్! ఏం నడుస్తోంది ఈరోజు?';
         let aiReply = cleanTeluguOutput(data.response || data.reply || data.choices?.[0]?.message?.content) || fallback;
         const userWasGreeting = /^(hi|hello|hey|namaste|హాయ్|హలో|హేయ్|నమస్తే|vanakkam|kaisa hai|ela unnav|bagunnava)\b[!.?\s]*$/i.test(
           text

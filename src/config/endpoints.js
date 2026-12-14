@@ -7,6 +7,7 @@ export const API_ENDPOINTS = {
   GROQ_STT: `${WORKER_BASE}/groq-stt`,
   SARVAM_STT: `${WORKER_BASE}/sarvam-stt`,
   SARVAM_TTS: `${WORKER_BASE}/sarvam`,
+  SARVAM_TTS_STREAM: `${WORKER_BASE}/sarvam-stream`,
   ELEVENLABS_TTS: `${WORKER_BASE}/elevenlabs`,
   ANALYTICS_EVENT: `${WORKER_BASE}/analytics/event`,
   ANALYTICS_STATUS: `${WORKER_BASE}/analytics/status`,

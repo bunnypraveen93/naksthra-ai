@@ -7,7 +7,7 @@ export function escapeHtmlPlain(str) {
     .replace(/'/g, '&#39;');
 }
 
-export function cleanTeluguOutput(text) {
+export function cleanTeluguOutput(text, mode = 'chat') {
   if (!text || typeof text !== 'string') return text;
   return text
     .split(/(```[\s\S]*?```)/g)
@@ -19,8 +19,54 @@ export function cleanTeluguOutput(text) {
       t = t.replace(/\bI am doing well,\s*how are you\??/gi, "Hey! I'm doing great, how's it going?");
       t = t.replace(/\bHow can I help you\??/gi, "What's on your mind?");
       t = t.replace(/(^|\s)నేడు(?=\s|[.,!?]|$)/gu, '$1ఈరోజు');
-      t = t.replace(/సౌకర్యంగా\s*ఉండండి/gu, 'రిలాక్స్ గా ఉండండి');
+      t = t.replace(/సౌకర్యంగా\s*ఉండండి/gu, 'కూల్‌గా ఉండండి');
       t = t.replace(/విశ్రాంతి\s*తీసుకోండి/gu, 'రెస్ట్ తీసుకోండి');
+      t = t.replace(/చిన్న\s*విరామం/gu, 'చిన్న బ్రేక్');
+      t = t.replace(/విరామం\s*తీసుకోండి/gu, 'బ్రేక్ తీసుకోండి');
+      t = t.replace(/గాఢంగా\s*శ్వాసించండి/gu, 'కాస్త రిలాక్స్ అవ్వండి');
+      t = t.replace(/(?:మళ్ళీ\s+|మళ్లీ\s+)?శక్తి(?:ని)?\s*(?:తిరిగి\s*)?(?:వస్తుంది|పొందండి|పొందు)/gu, 'మళ్ళీ ఫ్రెష్‌గా అనిపిస్తుంది');
+      t = t.replace(/(కాఫీ|టీ|ఛాయ్)\s+ఒక\s+గ్లాస్/gu, 'ఒక కప్పు $1');
+      t = t.replace(/ఒక\s+గ్లాస్\s+(కాఫీ|టీ|ఛాయ్)/gu, 'ఒక కప్పు $1');
+      t = t.replace(/సమయం\s+ఉంటే/gu, 'టైమ్ ఉంటే');
+      t = t.replace(/కొంత\s+సమయం/gu, 'కాసేపు');
+      t = t.replace(/సమయంలో/gu, 'టైమ్‌లో');
+      t = t.replace(/సమయానికి/gu, 'టైమ్‌కి');
+      t = t.replace(/(^|\s)సమయం(?=\s|[.,!?]|$)/gu, '$1టైమ్');
+      t = t.replace(/రుచికరమైన/gu, 'సూపర్ టేస్ట్ ఉండే');
+      t = t.replace(/రుచిగా/gu, 'టేస్టీగా');
+      t = t.replace(/రుచికి/gu, 'టేస్ట్ కోసం');
+      t = t.replace(/రుచిని/gu, 'టేస్ట్‌ని');
+      t = t.replace(/(^|\s)రుచి(?=\s|[.,!?]|$)/gu, '$1టేస్ట్');
+      t = t.replace(/అభిప్రాయాలు/gu, 'ఒపీనియన్స్');
+      t = t.replace(/(^|\s)అభిప్రాయం(?=\s|[.,!?]|$)/gu, '$1ఒపీనియన్');
+      t = t.replace(/సంగీతంతో/gu, 'మంచి మ్యూజిక్‌తో');
+      t = t.replace(/సంగీతం/gu, 'మ్యూజిక్');
+      t = t.replace(/కలుసుకోవడానికి/gu, 'కలవడానికి');
+      t = t.replace(/హృదయపూర్వకంగా/gu, 'చాలా నేచురల్‌గా');
+      t = t.replace(/సులభంగా/gu, 'ఈజీగా');
+      t = t.replace(/సందర్భంలో/gu, 'సిట్యుయేషన్‌లో');
+      t = t.replace(/ప్రయత్నించండి/gu, 'ట్రై చేయండి');
+      t = t.replace(/ప్రయత్నించు/gu, 'ట్రై చెయ్');
+      if (mode === 'live' && /[\u0C00-\u0C7F]/.test(t)) {
+        t = t
+          .replace(/\bStep\s*1\s*[:：\-]?/gi, 'మొదటి స్టెప్,')
+          .replace(/\bStep\s*2\s*[:：\-]?/gi, 'రెండో స్టెప్,')
+          .replace(/\bStep\s*3\s*[:：\-]?/gi, 'మూడో స్టెప్,')
+          .replace(/\bStep\s*(\d+)\s*[:：\-]?/gi, 'స్టెప్ $1,')
+          .replace(/\b(\d+)\s*(?:mins?|minutes?)\b/gi, '$1 నిమిషాలు')
+          .replace(/\bAI\b/g, 'ఏఐ')
+          .replace(/\btime\b/gi, 'టైమ్')
+          .replace(/\btaste\b/gi, 'టేస్ట్')
+          .replace(/\bopinion\b/gi, 'ఒపీనియన్')
+          .replace(/\bbreak\b/gi, 'బ్రేక్')
+          .replace(/\bmusic\b/gi, 'మ్యూజిక్')
+          .replace(/\bmood\b/gi, 'మూడ్')
+          .replace(/\bfresh\b/gi, 'ఫ్రెష్')
+          .replace(/\brest\b/gi, 'రెస్ట్')
+          .replace(/\btension\b/gi, 'టెన్షన్')
+          .replace(/\bsorry\b/gi, 'సారీ')
+          .replace(/\bthanks\b/gi, 'థాంక్స్');
+      }
       t = t.replace(/గhee/giu, 'నెయ్యి');
       t = t.replace(/వెన్న\s*\(\s*గీ\s*\)/gu, 'నెయ్యి');
       t = t.replace(/దహి\s*\(\s*నెయ్యి\s*\)/gu, 'పెరుగు లేదా నెయ్యి');
@@ -41,7 +87,7 @@ export function cleanTeluguOutput(text) {
 }
 
 export function sanitizeForSpeech(text) {
-  let s = cleanTeluguOutput(text || '');
+  let s = cleanTeluguOutput(text || '', 'live');
   if (!s) return '';
   const isTeluguText = /[\u0C00-\u0C7F]/.test(s);
   s = s
@@ -60,7 +106,9 @@ export function sanitizeForSpeech(text) {
     .replace(/\(([^()]{1,60})\)/g, ', $1, ')
     .replace(/\s*[—–]\s*/g, ', ')
     .replace(/\r?\n+/g, '. ')
-    .replace(/\.{4,}/g, '...')
+    .replace(/\.{2,}|…+/g, ', ')
+    .replace(/\s*,\s*,+/g, ', ')
+    .replace(/,\s*([.!?])/g, '$1')
     .replace(/\s+([.,!?])/g, '$1')
     .replace(/\s+/g, ' ')
     .trim();
@@ -69,21 +117,22 @@ export function sanitizeForSpeech(text) {
 
 export function splitSpeechChunks(cleanText) {
   const txt = String(cleanText || '').trim();
-  if (!txt || txt.length <= 55) return txt ? [txt] : [];
+  if (!txt || txt.length <= 120) return txt ? [txt] : [];
   const rawParts = txt
-    .replace(/([.!?\u0964\u2026,;])\s+/g, '$1\n')
+    .replace(/([.!?\u0964])\s+/g, '$1\n')
     .split('\n')
     .map((p) => p.trim())
     .filter(Boolean);
   const subParts = [];
   for (const part of rawParts) {
-    if (part.length <= 55) {
+    const maxLen = subParts.length === 0 ? 75 : 135;
+    if (part.length <= maxLen) {
       subParts.push(part);
     } else {
       let rest = part;
-      while (rest.length > 55) {
-        const sp = rest.lastIndexOf(' ', 52);
-        if (sp >= 20) {
+      while (rest.length > maxLen) {
+        const sp = rest.lastIndexOf(' ', maxLen - 3);
+        if (sp >= 28) {
           subParts.push(rest.slice(0, sp).trim());
           rest = rest.slice(sp + 1).trim();
         } else break;
@@ -94,7 +143,7 @@ export function splitSpeechChunks(cleanText) {
   const merged = [];
   for (const part of subParts) {
     const prev = merged[merged.length - 1];
-    const limit = part.length <= 16 ? 68 : 48;
+    const limit = merged.length <= 1 ? 85 : 135;
     if (prev && prev.length + 1 + part.length <= limit) {
       merged[merged.length - 1] += ' ' + part;
     } else {

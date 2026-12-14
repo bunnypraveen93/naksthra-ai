@@ -66,11 +66,39 @@ export async function continueChatCompletion({ historySlice, currentReplyText, c
   return cleanTeluguOutput(data.response || data.reply || data.choices?.[0]?.message?.content || '');
 }
 
+function buildLiveRequestPayload({ model, effort, maxTokens, historyMsgs, turnLang, prevLang, sttMeta, stream }) {
+  return {
+    model,
+    mode: 'live',
+    ...(stream ? { stream: true } : {}),
+    reasoning_effort: effort,
+    temperature: 0.72,
+    max_tokens: maxTokens,
+    language: turnLang,
+    prev_language: prevLang || turnLang,
+    script_preference: 'native',
+    city: nakshatraClientLocation.city || null,
+    location: getClientLocationPayload(),
+    stt_meta: sttMeta
+      ? {
+          languageCode: sttMeta.languageCode || null,
+          languageProbability: Number(sttMeta.languageProbability || 0)
+        }
+      : null,
+    timezone: getClientTimezone(),
+    client_meta: getClientMeta('/chat.html#live'),
+    messages: [
+      ...(turnLang !== 'te' && historyMsgs.length <= 1 ? getFewShotExamples(turnLang, 'live').slice(0, 1) : []),
+      ...historyMsgs
+    ]
+  };
+}
+
 export async function callLiveChatModel(
   model,
   effort,
   maxTokens,
-  systemPrompt,
+  _systemPrompt,
   historyMsgs,
   signal,
   turnLang,
@@ -81,31 +109,18 @@ export async function callLiveChatModel(
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     signal,
-    body: JSON.stringify({
-      model,
-      mode: 'live',
-      reasoning_effort: effort,
-      temperature: 0.72,
-      max_tokens: maxTokens,
-      language: turnLang,
-      prev_language: prevLang || turnLang,
-      script_preference: 'native',
-      city: nakshatraClientLocation.city || null,
-      location: getClientLocationPayload(),
-      stt_meta: sttMeta
-        ? {
-            languageCode: sttMeta.languageCode || null,
-            languageProbability: Number(sttMeta.languageProbability || 0)
-          }
-        : null,
-      timezone: getClientTimezone(),
-      client_meta: getClientMeta('/chat.html#live'),
-      messages: [
-        { role: 'system', content: systemPrompt },
-        ...(historyMsgs.length <= 1 ? getFewShotExamples(turnLang, 'live').slice(0, 2) : []),
-        ...historyMsgs
-      ]
-    })
+    body: JSON.stringify(
+      buildLiveRequestPayload({
+        model,
+        effort,
+        maxTokens,
+        historyMsgs,
+        turnLang,
+        prevLang,
+        sttMeta,
+        stream: false
+      })
+    )
   });
   if (!res.ok) {
     const errBody = await res.json().catch(() => null);
@@ -119,7 +134,7 @@ export async function streamLiveChatModel(
   model,
   effort,
   maxTokens,
-  systemPrompt,
+  _systemPrompt,
   historyMsgs,
   signal,
   turnLang,
@@ -131,32 +146,18 @@ export async function streamLiveChatModel(
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     signal,
-    body: JSON.stringify({
-      model,
-      mode: 'live',
-      stream: true,
-      reasoning_effort: effort,
-      temperature: 0.72,
-      max_tokens: maxTokens,
-      language: turnLang,
-      prev_language: prevLang || turnLang,
-      script_preference: 'native',
-      city: nakshatraClientLocation.city || null,
-      location: getClientLocationPayload(),
-      stt_meta: sttMeta
-        ? {
-            languageCode: sttMeta.languageCode || null,
-            languageProbability: Number(sttMeta.languageProbability || 0)
-          }
-        : null,
-      timezone: getClientTimezone(),
-      client_meta: getClientMeta('/chat.html#live'),
-      messages: [
-        { role: 'system', content: systemPrompt },
-        ...(historyMsgs.length <= 1 ? getFewShotExamples(turnLang, 'live').slice(0, 2) : []),
-        ...historyMsgs
-      ]
-    })
+    body: JSON.stringify(
+      buildLiveRequestPayload({
+        model,
+        effort,
+        maxTokens,
+        historyMsgs,
+        turnLang,
+        prevLang,
+        sttMeta,
+        stream: true
+      })
+    )
   });
   if (!res.ok) throw new Error(`HTTP ${res.status}`);
   const contentType = (res.headers.get('content-type') || '').toLowerCase();

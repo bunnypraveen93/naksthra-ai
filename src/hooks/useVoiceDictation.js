@@ -2,6 +2,9 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { fetchSTTTranscript } from '../services/speechApi';
 import { encodePCMToWav16k } from '../utils/audioWav';
 
+const DICTATION_BUFFER_SIZE = 2048;
+const DICTATION_SILENCE_MS = 950;
+
 export function useVoiceDictation({
   currentLanguageRef,
   showErrorToast,
@@ -69,7 +72,7 @@ export function useVoiceDictation({
       const captured = [...chunksRef.current];
       const sr = ctxRef.current?.sampleRate || 16000;
       const hadSpeech = speechStartedRef.current;
-      const durationSec = (captured.length * 4096) / sr;
+      const durationSec = (captured.length * DICTATION_BUFFER_SIZE) / sr;
 
       chunksRef.current = [];
       speechStartedRef.current = false;
@@ -191,7 +194,7 @@ export function useVoiceDictation({
       ctxRef.current = ctx;
       if (ctx.state === 'suspended') await ctx.resume().catch(() => {});
       const source = ctx.createMediaStreamSource(stream);
-      const processor = ctx.createScriptProcessor(4096, 1, 1);
+      const processor = ctx.createScriptProcessor(DICTATION_BUFFER_SIZE, 1, 1);
       const gain = ctx.createGain();
       gain.gain.value = 0;
       source.connect(processor);
@@ -218,7 +221,7 @@ export function useVoiceDictation({
           }
           lastSpeechTimeRef.current = now;
         } else if (speechStartedRef.current) {
-          if (now - lastSpeechTimeRef.current > 1600 || now - speechStartTimeRef.current > 30000) {
+          if (now - lastSpeechTimeRef.current > DICTATION_SILENCE_MS || now - speechStartTimeRef.current > 30000) {
             finishVoiceDictation(false);
           }
         } else if (now - startTimeRef.current > 20000) {

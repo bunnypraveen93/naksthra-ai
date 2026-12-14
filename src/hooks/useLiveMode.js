@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { API_ENDPOINTS } from '../config/endpoints';
-import { LANG_NAME_MAP, TELUGU_LIVE_STATUS_TEXT, buildLiveSystemPrompt } from '../config/prompts';
+import { LANG_NAME_MAP, TELUGU_LIVE_STATUS_TEXT } from '../config/prompts';
 import { callLiveChatModel, streamLiveChatModel } from '../services/chatApi';
 import { trackAnalyticsEvent } from '../services/analytics';
 import { warmNakshatraLocation } from '../services/locationService';
@@ -19,17 +19,17 @@ import { cleanTeluguOutput, sanitizeForSpeech, splitSpeechChunks } from '../util
 /* ------------------------------------------------------------------ */
 const FRAME_SIZE = 1024; // mic frame size (smaller = faster reaction, ~21ms at 48kHz)
 
-// End-of-speech detection (lower = faster replies, but may cut slow speakers)
-const SILENCE_HANG_SHORT_MS = 250; // silence needed to end a short sentence
-const SILENCE_HANG_LONG_MS = 340; // silence needed to end a long sentence
+// End-of-speech detection (balanced to avoid mid-breath cutoffs that abort & restart turns)
+const SILENCE_HANG_SHORT_MS = 350; // silence needed to end a short sentence
+const SILENCE_HANG_LONG_MS = 460; // silence needed to end a long sentence
 const MAX_UTTERANCE_MS = 12000;
 
 // Barge-in: user can interrupt AI by just talking (like a real phone call)
 const BARGE_IN_ENABLED = true; // set false if loudspeaker echo causes false interrupts
 const BARGE_IN_MIN_RMS = 0.045; // mic loudness needed to interrupt while AI speaks
-const BARGE_IN_SPEAKING_MS = 260; // sustained voice needed to interrupt AI speech
-const BARGE_IN_THINKING_MS = 200; // sustained voice needed to interrupt while thinking
-const BARGE_IN_GRACE_MS = 700; // ignore interrupts right after AI starts speaking
+const BARGE_IN_SPEAKING_MS = 240; // sustained voice needed to interrupt AI speech
+const BARGE_IN_THINKING_MS = 180; // sustained voice needed to interrupt while thinking
+const BARGE_IN_GRACE_MS = 450; // ignore interrupts right after AI starts speaking
 
 const RESTART_LISTEN_DELAY_MS = 20; // delay before listening again after AI finishes
 const AFTER_AI_COOLDOWN_MS = 90; // ignore tiny echo tail right after AI audio ends
@@ -46,6 +46,28 @@ function createAudioContext() {
   } catch {
     return new AC();
   }
+}
+
+function trimAudioBufferSilence(ctx, buffer, threshold = 0.005) {
+  if (!ctx || !buffer || buffer.length < 256) return buffer;
+  const ch0 = buffer.getChannelData(0);
+  const sr = buffer.sampleRate;
+  const leadPad = Math.floor(sr * 0.012);
+  const tailPad = Math.floor(sr * 0.018);
+  let start = 0;
+  while (start < ch0.length && Math.abs(ch0[start]) < threshold) start++;
+  let end = ch0.length - 1;
+  while (end > start && Math.abs(ch0[end]) < threshold) end--;
+  if (end <= start) return buffer;
+  const sIdx = Math.max(0, start - leadPad);
+  const eIdx = Math.min(ch0.length, end + tailPad);
+  const trimmedLen = eIdx - sIdx;
+  if (trimmedLen <= 0 || trimmedLen >= buffer.length * 0.96) return buffer;
+  const out = ctx.createBuffer(buffer.numberOfChannels, trimmedLen, sr);
+  for (let c = 0; c < buffer.numberOfChannels; c++) {
+    out.getChannelData(c).set(buffer.getChannelData(c).subarray(sIdx, eIdx));
+  }
+  return out;
 }
 
 export function useLiveMode({
@@ -430,7 +452,7 @@ export function useLiveMode({
         (idx === 0 ? Promise.resolve(firstAudio) : p).then(async (item) => {
           if (!item || !item.arrayBuffer) return null;
           const decoded = await ctx.decodeAudioData(item.arrayBuffer.slice(0));
-          return decoded;
+          return trimAudioBufferSilence(ctx, decoded);
         })
       );
 
@@ -462,7 +484,7 @@ export function useLiveMode({
         const src = ctx.createBufferSource();
         src.buffer = decoded;
         src.connect(destNode);
-        const startAt = Math.max(ctx.currentTime + 0.01, nextScheduleTime);
+        const startAt = Math.max(ctx.currentTime + 0.008, nextScheduleTime - 0.008);
         src.start(startAt);
         nextScheduleTime = startAt + decoded.duration;
         activeAudioSourcesRef.current.push(src);
@@ -606,7 +628,8 @@ export function useLiveMode({
             fetchedItems.push(item);
             if (!ctx) return { item, decoded: null };
             try {
-              const decoded = await ctx.decodeAudioData(item.arrayBuffer.slice(0));
+              const rawDecoded = await ctx.decodeAudioData(item.arrayBuffer.slice(0));
+              const decoded = trimAudioBufferSilence(ctx, rawDecoded);
               return { item, decoded };
             } catch {
               return { item, decoded: null };
@@ -622,7 +645,7 @@ export function useLiveMode({
           const src = ctx.createBufferSource();
           src.buffer = entry.decoded;
           src.connect(ensureLivePlaybackNodes(ctx));
-          const startAt = Math.max(ctx.currentTime + 0.01, nextTime);
+          const startAt = Math.max(ctx.currentTime + 0.008, nextTime - 0.008);
           src.start(startAt);
           nextTime = startAt + entry.decoded.duration;
           activeAudioSourcesRef.current.push(src);
@@ -631,11 +654,11 @@ export function useLiveMode({
         });
       }
 
-      // Keep every chunk compact (20-46 chars) so parallel Sarvam TTS calls finish in ~2s instead of 6-15s
+      // Split on complete sentences so Telugu prosody stays whole (no mid-phrase stretched words or gaps)
       function drain(final) {
         while (true) {
-          const minSent = count === 0 ? 10 : 14;
-          const re = /[.!?\u0964\u2026]+["')\]]*(?=\s)/g;
+          const minSent = count === 0 ? 16 : 36;
+          const re = /[.!?\u0964]+["')\]]*(?=\s)/g;
           let m;
           let cut = -1;
           while ((m = re.exec(buf))) {
@@ -645,22 +668,22 @@ export function useLiveMode({
               break;
             }
           }
-          const minClause = count === 0 ? 14 : 22;
+          const minClause = count === 0 ? 72 : 130;
           if (cut < 0 && !final && buf.length >= minClause) {
             const clauseRe = /[,;\u2014\u2013]+(?=\s)/g;
             let cm;
             while ((cm = clauseRe.exec(buf))) {
               const cEnd = cm.index + cm[0].length;
-              if (cEnd >= minClause) {
+              if (cEnd >= 32) {
                 cut = cEnd;
                 break;
               }
             }
           }
-          const maxBeforeSpace = count === 0 ? 34 : 46;
+          const maxBeforeSpace = count === 0 ? 85 : 145;
           if (cut < 0 && !final && buf.length >= maxBeforeSpace) {
             const sp = buf.lastIndexOf(' ', maxBeforeSpace);
-            if (sp >= (count === 0 ? 16 : 24)) cut = sp;
+            if (sp >= (count === 0 ? 36 : 70)) cut = sp;
           }
           if (cut < 0) break;
           emit(buf.slice(0, cut));
@@ -743,12 +766,6 @@ export function useLiveMode({
       appendUserMessage(userVoiceText);
 
       const targetLangName = LANG_NAME_MAP[resolvedTurnLang] || 'the user language';
-      const liveSystemPrompt = buildLiveSystemPrompt({
-        resolvedTurnLang,
-        previousTurnLang,
-        targetLangName,
-        langDirective: getLangDirective(resolvedTurnLang)
-      });
 
       const turnHistory =
         resolvedTurnLang !== previousTurnLang
@@ -758,15 +775,16 @@ export function useLiveMode({
       try {
         const llmT0 = performance.now();
         const primaryLiveModel = resolvedTurnLang === 'en' ? 'openai/gpt-oss-20b' : 'openai/gpt-oss-120b';
+        const primaryLiveEffort = 'low';
         const speaker = createLiveSpeaker(signal, resolvedTurnLang);
         let aiText = '';
         let firstTokenLogged = false;
         try {
           aiText = await streamLiveChatModel(
             primaryLiveModel,
-            'low',
+            primaryLiveEffort,
             340,
-            liveSystemPrompt,
+            '',
             turnHistory,
             signal,
             resolvedTurnLang,
@@ -784,7 +802,7 @@ export function useLiveMode({
           if (e?.name === 'AbortError') throw e;
           aiText = '';
         }
-        aiText = cleanTeluguOutput(aiText);
+        aiText = cleanTeluguOutput(aiText, 'live');
         const streamed = Boolean(aiText);
         if (streamed) speaker.end();
         else speaker.cancel();
@@ -792,9 +810,9 @@ export function useLiveMode({
         if (!aiText && !(signal && signal.aborted)) {
           aiText = await callLiveChatModel(
             primaryLiveModel,
-            'low',
+            primaryLiveEffort,
             280,
-            liveSystemPrompt,
+            '',
             turnHistory,
             signal,
             resolvedTurnLang,
@@ -807,8 +825,8 @@ export function useLiveMode({
           aiText = await callLiveChatModel(
             backupLiveModel,
             'low',
-            420,
-            liveSystemPrompt,
+            360,
+            '',
             turnHistory,
             signal,
             resolvedTurnLang,
@@ -823,7 +841,7 @@ export function useLiveMode({
           const retried = await callLiveChatModel(
             'openai/gpt-oss-120b',
             'low',
-            550,
+            450,
             retryPrompt,
             [{ role: 'user', content: userVoiceText }],
             signal,

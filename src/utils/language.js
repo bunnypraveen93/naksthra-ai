@@ -483,7 +483,7 @@ export function resolveTtsVoice(txt, hintLang) {
         ? 'simran_en_conversation'
         : lang === 'hi'
           ? 'kavya_hi_conversational'
-          : 'kavitha_te_conversation',
+          : 'pooja_te_conversation',
     useEl: globalLangs.includes(lang)
   };
 }
