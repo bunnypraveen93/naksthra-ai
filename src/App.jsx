@@ -69,7 +69,13 @@ export function App() {
     [currentLanguageRef]
   );
 
-  const { dictationState, toggleVoiceDictation, cancelVoiceDictation } = useVoiceDictation({
+  const {
+    dictationState,
+    dictationLangMode,
+    cycleDictationLangMode,
+    toggleVoiceDictation,
+    cancelVoiceDictation
+  } = useVoiceDictation({
     currentLanguageRef,
     showErrorToast,
     onTranscript: handleDictatedTranscript,
@@ -142,6 +148,8 @@ export function App() {
         isChatActive={isChatActive}
         isSendingMessage={isSendingMessage}
         dictationState={dictationState}
+        dictationLangMode={dictationLangMode}
+        onCycleDictationLang={cycleDictationLangMode}
         onToggleDictation={toggleVoiceDictation}
         onSendMessage={handleSendMessage}
         onOpenLiveMode={live.openLiveMode}
@@ -153,11 +161,13 @@ export function App() {
         liveStatusText={live.liveStatusText}
         liveTranscript={live.liveTranscript}
         tapBlink={live.tapBlink}
+        liveLangMode={live.liveLangMode}
         liveOrbGlowRef={live.liveOrbGlowRef}
         livePlayerRef={live.livePlayerRef}
         onClose={live.closeLiveMode}
         onOrbTap={live.handleOrbTap}
         onInterrupt={live.interruptAI}
+        onSelectLangMode={live.setLiveLangMode}
       />
     </div>
   );

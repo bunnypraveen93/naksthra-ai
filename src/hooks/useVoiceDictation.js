@@ -13,7 +13,9 @@ export function useVoiceDictation({
   closeLiveMode
 }) {
   const [dictationState, setDictationState] = useState('idle'); // 'idle' | 'listening' | 'transcribing'
+  const [dictationLangMode, setDictationLangMode] = useState('auto'); // 'auto' | 'te' | 'en'
 
+  const dictationLangModeRef = useRef('auto');
   const isDictatingRef = useRef(false);
   const isTranscribingRef = useRef(false);
   const sessionIdRef = useRef(0);
@@ -88,7 +90,13 @@ export function useVoiceDictation({
       setDictationState('transcribing');
       try {
         const wavBlob = encodePCMToWav16k(captured, sr);
-        const transcript = await fetchSTTTranscript(wavBlob, 'auto', true);
+        const transcript = await fetchSTTTranscript(
+          wavBlob,
+          dictationLangModeRef.current,
+          true,
+          null,
+          currentLanguageRef.current || 'en'
+        );
         if (session !== sessionIdRef.current) return;
         if (!onTranscript(transcript)) {
           showErrorToast("Didn't catch that. Please try speaking again.");
@@ -116,7 +124,8 @@ export function useVoiceDictation({
       }
       const rec = new SR();
       recognitionRef.current = rec;
-      const lang = currentLanguageRef.current;
+      const mode = dictationLangModeRef.current;
+      const lang = mode === 'te' || mode === 'en' ? mode : currentLanguageRef.current;
       rec.lang = lang === 'te' ? 'te-IN' : lang === 'hi' ? 'hi-IN' : 'en-IN';
       rec.interimResults = false;
       rec.maxAlternatives = 1;
@@ -235,12 +244,23 @@ export function useVoiceDictation({
     }
   }, [cancelVoiceDictation, closeLiveMode, finishVoiceDictation, isLiveActiveRef, showErrorToast, startBrowserSpeechFallback]);
 
+  const cycleDictationLangMode = useCallback(() => {
+    setDictationLangMode((prev) => {
+      const next = prev === 'auto' ? 'te' : prev === 'te' ? 'en' : 'auto';
+      dictationLangModeRef.current = next;
+      if (next === 'te' || next === 'en') currentLanguageRef.current = next;
+      return next;
+    });
+  }, [currentLanguageRef]);
+
   useEffect(() => {
     return () => cancelVoiceDictation();
   }, [cancelVoiceDictation]);
 
   return {
     dictationState,
+    dictationLangMode,
+    cycleDictationLangMode,
     toggleVoiceDictation,
     cancelVoiceDictation
   };

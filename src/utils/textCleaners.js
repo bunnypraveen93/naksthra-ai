@@ -54,7 +54,51 @@ export function cleanTeluguOutput(text, mode = 'chat') {
           .replace(/\bStep\s*3\s*[:：\-]?/gi, 'మూడో స్టెప్,')
           .replace(/\bStep\s*(\d+)\s*[:：\-]?/gi, 'స్టెప్ $1,')
           .replace(/\b(\d+)\s*(?:mins?|minutes?)\b/gi, '$1 నిమిషాలు')
+          .replace(/\b(\d+)\s*(?:hrs?|hours?)\b/gi, '$1 గంటలు')
+          .replace(/\b(\d+)\s*(?:secs?|seconds?)\b/gi, '$1 సెకన్లు')
           .replace(/\bAI\b/g, 'ఏఐ')
+          .replace(/\bhello\b/gi, 'హలో')
+          .replace(/\bhey\b/gi, 'హేయ్')
+          .replace(/\bhi\b/gi, 'హాయ్')
+          .replace(/\b(?:okay|ok)\b/gi, 'ఓకే')
+          .replace(/\bbye\b/gi, 'బాయ్')
+          .replace(/\bplease\b/gi, 'ప్లీజ్')
+          .replace(/\bsir\b/gi, 'సార్')
+          .replace(/\bbro\b/gi, 'బ్రో')
+          .replace(/\bsuper\b/gi, 'సూపర్')
+          .replace(/\bnice\b/gi, 'నైస్')
+          .replace(/\bcool\b/gi, 'కూల్')
+          .replace(/\bgood\b/gi, 'గుడ్')
+          .replace(/\bgreat\b/gi, 'గ్రేట్')
+          .replace(/\bfine\b/gi, 'ఫైన్')
+          .replace(/\bhappy\b/gi, 'హ్యాపీ')
+          .replace(/\bready\b/gi, 'రెడీ')
+          .replace(/\bbusy\b/gi, 'బిజీ')
+          .replace(/\bfree\b/gi, 'ఫ్రీ')
+          .replace(/\bstart\b/gi, 'స్టార్ట్')
+          .replace(/\bstop\b/gi, 'స్టాప్')
+          .replace(/\bcheck\b/gi, 'చెక్')
+          .replace(/\btry\b/gi, 'ట్రై')
+          .replace(/\bplan\b/gi, 'ప్లాన్')
+          .replace(/\bidea\b/gi, 'ఐడియా')
+          .replace(/\bproblem\b/gi, 'ప్రాబ్లం')
+          .replace(/\bdoubt\b/gi, 'డౌట్')
+          .replace(/\bcoffee\b/gi, 'కాఫీ')
+          .replace(/\btea\b/gi, 'టీ')
+          .replace(/\bbreakfast\b/gi, 'బ్రేక్‌ఫాస్ట్')
+          .replace(/\blunch\b/gi, 'లంచ్')
+          .replace(/\bdinner\b/gi, 'డిన్నర్')
+          .replace(/\bbiryani\b/gi, 'బిర్యానీ')
+          .replace(/\bchicken\b/gi, 'చికెన్')
+          .replace(/\bmasala\b/gi, 'మసాలా')
+          .replace(/\bweather\b/gi, 'వెదర్')
+          .replace(/\btraffic\b/gi, 'ట్రాఫిక్')
+          .replace(/\boffice\b/gi, 'ఆఫీస్')
+          .replace(/\bwork\b/gi, 'వర్క్')
+          .replace(/\bphone\b/gi, 'ఫోన్')
+          .replace(/\bcall\b/gi, 'కాల్')
+          .replace(/\bmorning\b/gi, 'మార్నింగ్')
+          .replace(/\bnight\b/gi, 'నైట్')
           .replace(/\btime\b/gi, 'టైమ్')
           .replace(/\btaste\b/gi, 'టేస్ట్')
           .replace(/\bopinion\b/gi, 'ఒపీనియన్')
@@ -79,7 +123,13 @@ export function cleanTeluguOutput(text, mode = 'chat') {
       t = t.replace(/[“"]?(?:దంప్|దుమ్|డంప్)[”"]?/gu, 'దమ్');
       t = t.replace(/(\d+\s*నిమిషాలు\s*)మరిగించండి(?=\s*(?:[.,\n]|$))/gu, '$1పక్కన ఉంచండి');
       t = t.replace(/\s*\((?:సుమారు\s*)?\d+\s*W\)/giu, '');
-      t = t.replace(/([\u0C3E-\u0C4C])\1+/gu, '$1').replace(/[\u0400-\u04FF\u4E00-\u9FFF\u0600-\u06FF]/g, '');
+      t = t
+        .replace(/([\u0C3E-\u0C4C\u0C4D])\1+/gu, '$1')
+        .replace(/(అ|ఆ|ఇ|ఈ|ఉ|ఊ|ఎ|ఏ|ఐ|ఒ|ఓ|ఔ)\1+/gu, '$1')
+        .replace(/[\u0400-\u04FF\u4E00-\u9FFF\u0600-\u06FF]/g, '');
+      if (mode === 'live') {
+        t = t.replace(/\.{2,}|…+/g, ', ').replace(/\s*,\s*,+/g, ', ').replace(/,\s*([.!?])/g, '$1');
+      }
       return t;
     })
     .join('')
@@ -117,7 +167,7 @@ export function sanitizeForSpeech(text) {
 
 export function splitSpeechChunks(cleanText) {
   const txt = String(cleanText || '').trim();
-  if (!txt || txt.length <= 120) return txt ? [txt] : [];
+  if (!txt || txt.length <= 175) return txt ? [txt] : [];
   const rawParts = txt
     .replace(/([.!?\u0964])\s+/g, '$1\n')
     .split('\n')
@@ -125,14 +175,16 @@ export function splitSpeechChunks(cleanText) {
     .filter(Boolean);
   const subParts = [];
   for (const part of rawParts) {
-    const maxLen = subParts.length === 0 ? 75 : 135;
+    const maxLen = subParts.length === 0 ? 150 : 190;
     if (part.length <= maxLen) {
       subParts.push(part);
     } else {
       let rest = part;
       while (rest.length > maxLen) {
-        const sp = rest.lastIndexOf(' ', maxLen - 3);
-        if (sp >= 28) {
+        let sp = rest.lastIndexOf(', ', maxLen - 3);
+        if (sp >= 48) sp += 1;
+        else sp = rest.lastIndexOf(' ', maxLen - 3);
+        if (sp >= 40) {
           subParts.push(rest.slice(0, sp).trim());
           rest = rest.slice(sp + 1).trim();
         } else break;
@@ -143,11 +195,19 @@ export function splitSpeechChunks(cleanText) {
   const merged = [];
   for (const part of subParts) {
     const prev = merged[merged.length - 1];
-    const limit = merged.length <= 1 ? 85 : 135;
+    const limit = merged.length <= 1 ? 155 : 195;
     if (prev && prev.length + 1 + part.length <= limit) {
       merged[merged.length - 1] += ' ' + part;
     } else {
       merged.push(part);
+    }
+  }
+  // Prevent tiny isolated tail chunks (< 38 chars) which TTS engines rush or over-stretch
+  if (merged.length > 1 && merged[merged.length - 1].length < 38) {
+    const tail = merged[merged.length - 1];
+    if (merged[merged.length - 2].length + 1 + tail.length <= 240) {
+      merged[merged.length - 2] += ' ' + tail;
+      merged.pop();
     }
   }
   return merged.length ? merged : [txt];

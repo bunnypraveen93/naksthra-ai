@@ -323,7 +323,7 @@ export function buildLiveSystemPrompt({ resolvedTurnLang, previousTurnLang, targ
     '',
     'SPOKEN CALL & EXPRESSION RULES:',
     langRuleLine,
-    '- Keep responses crisp and natural: 1 to 2 short spoken sentences (~10-26 words). Never recite today\'s date/time unless asked.',
+    '- Keep responses crisp and natural: 1 to 2 balanced spoken sentences (~12-26 words). Avoid tiny 1-2 word fragments and avoid long run-ons so pacing stays steady. Never recite today\'s date/time unless asked.',
     '- React emotionally first only when it matches the user\'s mood, never forcing sad reactions onto casual greetings.',
     "- Natural vocal cadence: use complete, smooth phrases with clean commas and periods. Never use '...' ellipses, never lecture, never list, never sound like an article.",
     '- Sometimes (not every turn) end with a light, friendly follow-up question.',
@@ -336,7 +336,7 @@ export function buildLiveSystemPrompt({ resolvedTurnLang, previousTurnLang, targ
   ];
   if (resolvedTurnLang === 'te') {
     promptLines.push(
-      "- For casual Telugu greetings, NEVER say robot phrases like 'సహాయం కావాలా?' — greet back warmly like a friend ('హేయ్! నేను చాలా బాగున్నాను... మీరు ఎలా ఉన్నారు, ఏంటి విశేషాలు?')."
+      "- For casual Telugu greetings, NEVER say robot phrases like 'సహాయం కావాలా?' — greet back warmly like a friend ('హేయ్! నేను చాలా బాగున్నాను, మీరు ఎలా ఉన్నారు, ఏంటి విశేషాలు?')."
     );
   }
   return promptLines.join('\n');

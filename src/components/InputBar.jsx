@@ -1,7 +1,16 @@
 import React, { forwardRef, useCallback, useEffect, useImperativeHandle, useRef, useState } from 'react';
 
 export const InputBar = forwardRef(function InputBar(
-  { isChatActive, isSendingMessage, dictationState, onToggleDictation, onSendMessage, onOpenLiveMode },
+  {
+    isChatActive,
+    isSendingMessage,
+    dictationState,
+    dictationLangMode = 'auto',
+    onCycleDictationLang,
+    onToggleDictation,
+    onSendMessage,
+    onOpenLiveMode
+  },
   ref
 ) {
   const [value, setValue] = useState('');
@@ -119,6 +128,14 @@ export const InputBar = forwardRef(function InputBar(
         ? 'mic-toggle-btn transcribing'
         : 'mic-toggle-btn';
 
+  const sttPillLabel = dictationLangMode === 'te' ? 'తె' : dictationLangMode === 'en' ? 'EN' : 'Auto';
+  const sttPillTitle =
+    dictationLangMode === 'te'
+      ? 'Mic STT: Telugu (Sarvam) — Tap to switch'
+      : dictationLangMode === 'en'
+        ? 'Mic STT: English (Whisper) — Tap to switch'
+        : 'Mic STT: Auto (Telugu=Sarvam, English=Whisper) — Tap to switch';
+
   return (
     <footer className="bottom-bar">
       <div className="chat-box-wrapper">
@@ -133,6 +150,18 @@ export const InputBar = forwardRef(function InputBar(
           onKeyDown={handleKeyDown}
         />
         <div className="chat-input-actions">
+          <button
+            type="button"
+            className={dictationLangMode !== 'auto' ? 'stt-lang-pill locked' : 'stt-lang-pill'}
+            id="sttLangToggleBtn"
+            disabled={dictationState !== 'idle'}
+            onClick={onCycleDictationLang}
+            title={sttPillTitle}
+            aria-label={sttPillTitle}
+          >
+            {sttPillLabel}
+          </button>
+
           <button
             type="button"
             className={micClass}

@@ -864,6 +864,41 @@ body.chat-active .bottom-bar {
   flex-shrink: 0;
 }
 
+.stt-lang-pill {
+  height: 30px;
+  min-width: 42px;
+  padding: 0 10px;
+  border-radius: 999px;
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  background: rgba(255, 255, 255, 0.04);
+  color: #9aa0a6;
+  font-size: 0.75rem;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  transition: background 0.18s ease, color 0.18s ease, border-color 0.18s ease, transform 0.18s ease;
+}
+.stt-lang-pill:hover:not(:disabled) {
+  background: rgba(255, 255, 255, 0.1);
+  color: #f1f3f4;
+  border-color: rgba(255, 255, 255, 0.2);
+}
+.stt-lang-pill.locked {
+  background: rgba(99, 102, 241, 0.16);
+  border-color: rgba(129, 140, 248, 0.45);
+  color: #c7d2fe;
+}
+.stt-lang-pill:active:not(:disabled) {
+  transform: scale(0.94);
+}
+.stt-lang-pill:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
 .mic-toggle-btn {
   position: relative;
   width: 38px;
@@ -1102,6 +1137,54 @@ body.chat-active .send-btn .btn-icon-send {
 }
 .live-close-btn:active {
   transform: scale(0.92);
+}
+
+.live-stt-switch {
+  display: inline-flex;
+  align-items: center;
+  padding: 3px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.06);
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  gap: 2px;
+}
+.live-stt-btn {
+  border: none;
+  background: transparent;
+  color: #94a3b8;
+  font-size: 0.78rem;
+  font-weight: 600;
+  padding: 5px 11px;
+  border-radius: 999px;
+  cursor: pointer;
+  transition: background 0.2s cubic-bezier(0.22, 1, 0.36, 1), color 0.2s ease, transform 0.15s ease;
+  white-space: nowrap;
+}
+.live-stt-btn:hover {
+  color: #f8fafc;
+}
+.live-stt-btn.active {
+  background: linear-gradient(135deg, rgba(56, 189, 248, 0.25), rgba(139, 92, 246, 0.35));
+  color: #ffffff;
+  box-shadow: 0 0 12px rgba(99, 102, 241, 0.28);
+}
+.live-stt-btn:active {
+  transform: scale(0.95);
+}
+.live-stt-badge {
+  font-size: 0.74rem;
+  color: #94a3b8;
+  letter-spacing: 0.02em;
+  margin-top: -2px;
+}
+@media (max-width: 480px) {
+  .live-header .top-brand-text {
+    display: none;
+  }
+  .live-stt-btn {
+    padding: 4px 9px;
+    font-size: 0.74rem;
+  }
 }
 
 .live-center-stage {

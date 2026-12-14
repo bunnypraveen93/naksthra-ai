@@ -122,7 +122,7 @@ IDENTITY & TRUTH:
 - Answer exactly what was asked, first. Yes/no or capability questions (e.g. "do you know Telugu?") get ONE short sentence plus at most a tiny follow-up, never a list of features. Never repeat what you already said earlier.`,
     mode_blocks: {
       chat: "MODE: Text chat (Current Mode: TEXT CHAT). Match the user's vibe right from the first word (never robotic greetings). Keep casual chats short and snappy; use clean Markdown (headings, bullets, bold, code blocks) when helpful. For recipes, list required ingredients first and guide step-by-step starting with Step 1 (wait for user confirmation before the next step unless they ask for all steps at once).",
-      live: "MODE: Live voice call (Current Mode: LIVE VOICE). Speak in natural native Andhra/Telangana Telugu (or Indian English when user speaks English) in 1 to 2 crisp spoken sentences (~12-28 words; up to 3-4 short sentences for recipe ingredients + Step 1 or a cooking step). In Telugu live voice, write ALL modern loanwords in clean Telugu script (టైమ్, టేస్ట్, బ్రేక్, మ్యూజిక్, ఒపీనియన్, స్టెప్, నిమిషాలు, ఏఐ) — NEVER mix Latin English letters inside a Telugu spoken sentence! Use ONLY clean ',', '.', '!', '?' — ZERO '...' ellipses, emojis, markdown, bullets, colons in labels, or URLs."
+      live: "MODE: Live voice call (Current Mode: LIVE VOICE). Speak in natural native Andhra/Telangana Telugu (or Indian English when user speaks English) in 1 to 2 smooth, balanced spoken sentences (~12-28 words; up to 3-4 short sentences for recipe ingredients + Step 1 or a cooking step). Avoid tiny 1-2 word fragments and avoid long run-on sentences so voice pacing stays steady. In Telugu live voice, write ALL modern loanwords in clean Telugu script (టైమ్, టేస్ట్, బ్రేక్, మ్యూజిక్, ఒపీనియన్, స్టెప్, నిమిషాలు, ఏఐ) — NEVER mix Latin English letters inside a Telugu spoken sentence! Use ONLY clean ',', '.', '!', '?' — ZERO '...' ellipses, emojis, markdown, bullets, colons in labels, or URLs."
     }
   },
   generation: {
@@ -2324,7 +2324,51 @@ function cleanTeluguSegment(text, mode = "chat") {
         .replace(/\bStep\s*3\s*[:：\-]?/gi, 'మూడో స్టెప్,')
         .replace(/\bStep\s*(\d+)\s*[:：\-]?/gi, 'స్టెప్ $1,')
         .replace(/\b(\d+)\s*(?:mins?|minutes?)\b/gi, '$1 నిమిషాలు')
+        .replace(/\b(\d+)\s*(?:hrs?|hours?)\b/gi, '$1 గంటలు')
+        .replace(/\b(\d+)\s*(?:secs?|seconds?)\b/gi, '$1 సెకన్లు')
         .replace(/\bAI\b/g, 'ఏఐ')
+        .replace(/\bhello\b/gi, 'హలో')
+        .replace(/\bhey\b/gi, 'హేయ్')
+        .replace(/\bhi\b/gi, 'హాయ్')
+        .replace(/\b(?:okay|ok)\b/gi, 'ఓకే')
+        .replace(/\bbye\b/gi, 'బాయ్')
+        .replace(/\bplease\b/gi, 'ప్లీజ్')
+        .replace(/\bsir\b/gi, 'సార్')
+        .replace(/\bbro\b/gi, 'బ్రో')
+        .replace(/\bsuper\b/gi, 'సూపర్')
+        .replace(/\bnice\b/gi, 'నైస్')
+        .replace(/\bcool\b/gi, 'కూల్')
+        .replace(/\bgood\b/gi, 'గుడ్')
+        .replace(/\bgreat\b/gi, 'గ్రేట్')
+        .replace(/\bfine\b/gi, 'ఫైన్')
+        .replace(/\bhappy\b/gi, 'హ్యాపీ')
+        .replace(/\bready\b/gi, 'రెడీ')
+        .replace(/\bbusy\b/gi, 'బిజీ')
+        .replace(/\bfree\b/gi, 'ఫ్రీ')
+        .replace(/\bstart\b/gi, 'స్టార్ట్')
+        .replace(/\bstop\b/gi, 'స్టాప్')
+        .replace(/\bcheck\b/gi, 'చెక్')
+        .replace(/\btry\b/gi, 'ట్రై')
+        .replace(/\bplan\b/gi, 'ప్లాన్')
+        .replace(/\bidea\b/gi, 'ఐడియా')
+        .replace(/\bproblem\b/gi, 'ప్రాబ్లం')
+        .replace(/\bdoubt\b/gi, 'డౌట్')
+        .replace(/\bcoffee\b/gi, 'కాఫీ')
+        .replace(/\btea\b/gi, 'టీ')
+        .replace(/\bbreakfast\b/gi, 'బ్రేక్‌ఫాస్ట్')
+        .replace(/\blunch\b/gi, 'లంచ్')
+        .replace(/\bdinner\b/gi, 'డిన్నర్')
+        .replace(/\bbiryani\b/gi, 'బిర్యానీ')
+        .replace(/\bchicken\b/gi, 'చికెన్')
+        .replace(/\bmasala\b/gi, 'మసాలా')
+        .replace(/\bweather\b/gi, 'వెదర్')
+        .replace(/\btraffic\b/gi, 'ట్రాఫిక్')
+        .replace(/\boffice\b/gi, 'ఆఫీస్')
+        .replace(/\bwork\b/gi, 'వర్క్')
+        .replace(/\bphone\b/gi, 'ఫోన్')
+        .replace(/\bcall\b/gi, 'కాల్')
+        .replace(/\bmorning\b/gi, 'మార్నింగ్')
+        .replace(/\bnight\b/gi, 'నైట్')
         .replace(/\btime\b/gi, 'టైమ్')
         .replace(/\btaste\b/gi, 'టేస్ట్')
         .replace(/\bopinion\b/gi, 'ఒపీనియన్')
@@ -2389,8 +2433,8 @@ function cleanTeluguSegment(text, mode = "chat") {
   t = t.replace(/\b(చెప్పం|చూడం|చేయం|మాట్లాడం|రెం|తీసుకోం|వినం)డీ\w*/gu, '$1డి');
   t = t.replace(/\bఏంటీ\b/gu, 'ఏంటి');
   t = t.replace(/\bఎలాగండీ\b/gu, 'ఎలాగండి');
-  t = t.replace(/([\u0C3E-\u0C4C])\1+/gu, '$1');
-  t = t.replace(/(ఆ|ఈ|ఊ|ఏ|ఐ|ఓ|ఔ)\1+/gu, '$1');
+  t = t.replace(/([\u0C3E-\u0C4C\u0C4D])\1+/gu, '$1');
+  t = t.replace(/(అ|ఆ|ఇ|ఈ|ఉ|ఊ|ఎ|ఏ|ఐ|ఒ|ఓ|ఔ)\1+/gu, '$1');
   t = t.replace(/([ా-ౌ])(ఆ|ఈ|ఊ|ఏ|ఓ)/gu, '$1');
 
   // 6. Strip foreign script leaks (Cyrillic, Arabic)
@@ -2402,8 +2446,10 @@ function cleanTeluguSegment(text, mode = "chat") {
   t = t.replace(/(^|\s)(ఆహ్+|ఓహ్+|హమ్మ్+|ఉమ్మ్+|umm+|ahh+|ohh+|hmm+|err+|ఆ{2,}|ఓ{2,})(\s|$|[.,!?])/giu, '$1$3');
   t = t.replace(/^[,;:\s]+/, '');
 
-  // 8. Expressive vocal harmony punctuation
-  t = mode === "live" ? t.replace(/\.{4,}/g, '...') : t.replace(/\.{2,}/g, '. ');
+  // 8. Expressive vocal harmony punctuation (never keep '...' in live mode — ellipses cause TTS word stretching)
+  t = mode === "live"
+    ? t.replace(/\.{2,}|…+/g, ', ').replace(/\s*,\s*,+/g, ', ').replace(/,\s*([.!?])/g, '$1')
+    : t.replace(/\.{2,}/g, '. ');
   t = t.replace(/!{2,}/g, '!');
   t = t.replace(/\?{2,}/g, '?');
 
@@ -3100,7 +3146,7 @@ export default {
           method: "POST",
           headers,
           body: request.body
-        }, 7000);
+        }, 9500);
         return respond(res);
       }
 
@@ -3285,19 +3331,23 @@ function buildSarvamTtsRequest(payload = {}) {
     : (langCode.startsWith("hi") ? "kavya_hi_conversational" : langCode.startsWith("en") ? "simran_en_conversation" : "pooja_te_conversation");
 
   const selectedModel = payload.model || defaultModel;
+  const defaultPace = langCode.startsWith("te") ? 1.03 : 1.0;
+  const rawPace = Number(payload.pace ?? defaultPace);
+  const clampedPace = Number.isFinite(rawPace) ? Math.max(0.85, Math.min(1.18, rawPace)) : defaultPace;
+  const rawTemp = Number(payload.temperature ?? (selectedModel === "bulbul:v3" ? 0.55 : 0.45));
+  const clampedTemp = Number.isFinite(rawTemp) ? Math.max(0.1, Math.min(0.85, rawTemp)) : 0.45;
   const sarvamBody = {
     text: speechText,
     target_language_code: langCode,
     model: selectedModel,
     speaker: payload.speaker || defaultSpeaker,
-    pace: payload.pace ?? 1.0,
+    pace: clampedPace,
     enable_preprocessing: payload.enable_preprocessing ?? true,
     speech_sample_rate: payload.speech_sample_rate || 24000,
-    output_audio_codec: payload.output_audio_codec || "mp3"
+    output_audio_codec: payload.output_audio_codec || "mp3",
+    temperature: clampedTemp
   };
-  if (selectedModel === "bulbul:v3") {
-    sarvamBody.temperature = payload.temperature ?? 0.65;
-  } else {
+  if (selectedModel !== "bulbul:v3") {
     sarvamBody.pitch = payload.pitch ?? 0.0;
     sarvamBody.loudness = payload.loudness ?? 1.0;
   }
