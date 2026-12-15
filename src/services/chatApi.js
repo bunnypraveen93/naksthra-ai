@@ -68,7 +68,10 @@ export async function continueChatCompletion({ historySlice, currentReplyText, c
       ]
     })
   });
-  if (!res.ok) throw new Error(`HTTP ${res.status}`);
+  if (!res.ok) {
+    const errBody = await res.json().catch(() => null);
+    throw new Error(errBody?.error || `HTTP ${res.status}`);
+  }
   const data = await res.json();
   return cleanTeluguOutput(data.response || data.reply || data.choices?.[0]?.message?.content || '', 'chat');
 }
@@ -178,7 +181,10 @@ export async function streamLiveChatModel(
       })
     )
   });
-  if (!res.ok) throw new Error(`HTTP ${res.status}`);
+  if (!res.ok) {
+    const errBody = await res.json().catch(() => null);
+    throw new Error(errBody?.error || `HTTP ${res.status}`);
+  }
   const contentType = (res.headers.get('content-type') || '').toLowerCase();
   if (contentType.includes('application/json') || !res.body) {
     const jsonData = await res.json().catch(() => null);

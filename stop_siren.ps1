@@ -12,7 +12,8 @@ if (Test-Path $pidPath) {
         if ($savedPid -and ($savedPid.Trim() -as [int])) {
             Stop-Process -Id ([int]$savedPid.Trim()) -Force -ErrorAction SilentlyContinue
         }
-    } catch {}
+    }
+    catch {}
     Remove-Item $pidPath -Force -ErrorAction SilentlyContinue
 }
 

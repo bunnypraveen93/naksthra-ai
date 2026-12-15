@@ -1458,12 +1458,17 @@ export function useLiveMode({
         appendCompletedAIMessage(aiText);
         console.log(`[Live] STT+LLM total before TTS: ${(performance.now() - roundTripT0).toFixed(0)}ms`);
 
-        if (streamed) await activeSpeaker.finish(aiText);
-        else await speakAIResponse(aiText, signal, resolvedTurnLang);
+        if (streamed) {
+          updateLiveDisplay('speaking', 'SPEAKING', `"${normalizeForSteadyProsody(aiText)}"`);
+          await activeSpeaker.finish(aiText);
+        } else {
+          await speakAIResponse(aiText, signal, resolvedTurnLang);
+        }
       } catch (err) {
         rollbackUserHistoryIfAborted();
         if (err?.name === 'AbortError' || signal?.aborted || !isLiveActiveRef.current) return;
         console.warn('[Live] LLM error:', err);
+        showErrorToast(err?.message || 'Voice response error. Please try again.');
         isProcessingTurnRef.current = false;
         if (isLiveActiveRef.current) setTimeout(() => resumeIdleListening(), 250);
       }
@@ -1476,6 +1481,7 @@ export function useLiveMode({
       currentLanguageRef,
       resolveLiveTurnLanguage,
       resumeIdleListening,
+      showErrorToast,
       speakAIResponse,
       stopAudioPlayback,
       updateLiveDisplay
