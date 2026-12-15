@@ -2,15 +2,13 @@ import { API_ENDPOINTS } from '../config/endpoints';
 import { base64ToArrayBuffer } from '../utils/audioWav';
 
 const SARVAM_COOLDOWN_MS = 2 * 60 * 1000;
-const SARVAM_STT_TE_TIMEOUT_MS = 8500;
-const SARVAM_STT_AUTO_TIMEOUT_MS = 4500;
+const SARVAM_STT_FAST_TIMEOUT_MS = 3200;
+const SARVAM_STT_HEDGE_DELAY_AUTO_MS = 2300;
+const SARVAM_STT_HEDGE_DELAY_TE_MS = 2600;
 const TTS_CHUNK_TIMEOUT_MS = 9000;
 let sarvamSttCooldownUntil = 0;
 let sarvamTtsCooldownUntil = 0;
 let sarvamStreamUnsupported = false;
-
-const INDIC_SCRIPT_RE = /[\u0900-\u0DFF]/;
-const INDIC_LANG_CODE_RE = /^(?:te|hi|ta|kn|ml|mr|bn|gu|pa|od|or)(?:-|$)/i;
 
 function linkAbortSignal(parentSignal, childController) {
   if (!parentSignal) return () => {};
@@ -23,9 +21,9 @@ function linkAbortSignal(parentSignal, childController) {
   return () => parentSignal.removeEventListener('abort', onAbort);
 }
 
-export async function fetchSTTWithMeta(wavBlob, mode = 'auto', allowFallback = false, signal = null, hintLang = 'en') {
+export async function fetchSTTWithMeta(wavBlob, mode = 'auto', allowFallback = false, signal = null) {
   const controller = new AbortController();
-  const timeoutId = setTimeout(() => controller.abort(), 12000);
+  const timeoutId = setTimeout(() => controller.abort(), 11000);
   const unlinkMain = linkAbortSignal(signal, controller);
 
   const cleanSttNoise = (txt, isWhisper = false) => {
@@ -33,46 +31,36 @@ export async function fetchSTTWithMeta(wavBlob, mode = 'auto', allowFallback = f
     if (!t || /^[\s.,!?…\-–—~"'`।]+$/u.test(t)) return '';
     if (
       isWhisper &&
-      /^(thank you|thanks|thanks for watching|bye|you|subtitle[s]?|amara\.org|mbc|okay|ok)[.!\s]*$/i.test(t) &&
-      wavBlob.size < 26000
+      /^(thank you|thanks|thanks for watching|bye|you|subtitle[s]?|amara\.org)[.!\s]*$/i.test(t) &&
+      wavBlob.size < 22000
     ) {
       return '';
     }
-    if (wavBlob.size < 14000 && t.length === 1 && !/^[iaok]$/i.test(t) && !INDIC_SCRIPT_RE.test(t)) return '';
+    if (wavBlob.size < 14000 && t.length === 1 && !/^[iaok]$/i.test(t) && !/[\u0900-\u0DFF]/.test(t)) return '';
     return t;
   };
 
-  const runGroqWhisper = async (languageHint, reqSignal, preferHighAccuracy = true) => {
-    const primaryModel = preferHighAccuracy && languageHint === 'en' ? 'whisper-large-v3' : 'whisper-large-v3-turbo';
-    const postWhisper = async (modelId) => {
-      const fd = new FormData();
-      fd.append('file', wavBlob, 'recording.wav');
-      fd.append('model', modelId);
-      fd.append('temperature', '0');
-      if (languageHint) fd.append('language', languageHint);
-      return fetch(API_ENDPOINTS.GROQ_STT, { method: 'POST', body: fd, signal: reqSignal });
-    };
-
-    let res = await postWhisper(primaryModel);
-    if (!res.ok && primaryModel !== 'whisper-large-v3-turbo' && !reqSignal?.aborted) {
-      res = await postWhisper('whisper-large-v3-turbo');
-    }
+  const runGroqWhisper = async (languageHint, reqSignal) => {
+    const fd = new FormData();
+    fd.append('file', wavBlob, 'recording.wav');
+    fd.append('model', 'whisper-large-v3-turbo');
+    if (languageHint) fd.append('language', languageHint);
+    const res = await fetch(API_ENDPOINTS.GROQ_STT, { method: 'POST', body: fd, signal: reqSignal });
     if (!res.ok) throw new Error(`STT HTTP ${res.status}`);
     const data = await res.json();
     return {
       text: cleanSttNoise(data.text, true),
       languageCode: languageHint === 'en' ? 'en-IN' : null,
-      languageProbability: languageHint === 'en' ? 1.0 : 0,
-      provider: 'whisper'
+      languageProbability: languageHint === 'en' ? 1.0 : 0
     };
   };
 
-  const runSarvamStt = async (langCodeHint, reqSignal) => {
+  const runSarvamStt = async (reqSignal) => {
     const fd = new FormData();
     fd.append('file', wavBlob, 'recording.wav');
     fd.append('model', 'saaras:v4');
-    fd.append('mode', 'transcribe');
-    fd.append('language_code', langCodeHint);
+    fd.append('mode', 'codemix');
+    fd.append('language_code', mode === 'te' ? 'te-IN' : 'unknown');
     const res = await fetch(API_ENDPOINTS.SARVAM_STT, { method: 'POST', body: fd, signal: reqSignal });
     if (!res.ok) {
       if (res.status === 400 || res.status === 402 || res.status === 404 || res.status === 429 || res.status >= 500) {
@@ -83,81 +71,120 @@ export async function fetchSTTWithMeta(wavBlob, mode = 'auto', allowFallback = f
     const data = await res.json();
     return {
       text: cleanSttNoise(data.transcript || data.text || '', false),
-      languageCode: data.language_code || (langCodeHint !== 'unknown' ? langCodeHint : null),
-      languageProbability: data.language_probability || 0,
-      provider: 'sarvam'
+      languageCode: data.language_code || (mode === 'te' ? 'te-IN' : null),
+      languageProbability: data.language_probability || 0
     };
   };
 
   try {
-    // 1. Explicit English -> Groq Whisper ONLY
     if (mode === 'en') {
-      return await runGroqWhisper('en', controller.signal, true);
+      return await runGroqWhisper('en', controller.signal);
     }
 
-    // 2. Explicit Telugu -> Sarvam STT ONLY (no Whisper racing or hijacking Telugu speech)
-    if (mode === 'te') {
-      const teCtrl = new AbortController();
-      const teTimer = setTimeout(() => teCtrl.abort(), SARVAM_STT_TE_TIMEOUT_MS);
-      const unlinkTe = linkAbortSignal(controller.signal, teCtrl);
-      try {
-        return await runSarvamStt('te-IN', teCtrl.signal);
-      } catch (err) {
-        if (!allowFallback || controller.signal.aborted) throw err;
-        return await runGroqWhisper(null, controller.signal, false);
-      } finally {
-        clearTimeout(teTimer);
-        unlinkTe();
-      }
+    const sarvamReady = Date.now() >= sarvamSttCooldownUntil || !allowFallback;
+    if (!sarvamReady) {
+      return await runGroqWhisper(null, controller.signal);
     }
 
-    // 3. Auto mode: route Telugu/Indic -> Sarvam, English -> Whisper
-    if (Date.now() < sarvamSttCooldownUntil) {
-      return await runGroqWhisper(hintLang === 'en' ? 'en' : null, controller.signal, hintLang === 'en');
+    if (!allowFallback) {
+      return await runSarvamStt(controller.signal);
     }
 
+    // Hedged race: give Sarvam a short head start for Indic accuracy, then launch Groq Whisper in parallel
+    // so worst-case STT never stalls behind a slow 4.5s timeout before fallback even starts.
     const sarvamCtrl = new AbortController();
-    const whisperCtrl = new AbortController();
+    const groqCtrl = new AbortController();
     const unlinkSarvam = linkAbortSignal(controller.signal, sarvamCtrl);
-    const unlinkWhisper = linkAbortSignal(controller.signal, whisperCtrl);
-    const sarvamTimer = setTimeout(() => sarvamCtrl.abort(), SARVAM_STT_AUTO_TIMEOUT_MS);
+    const unlinkGroq = linkAbortSignal(controller.signal, groqCtrl);
 
-    // Run Whisper ('en') in parallel so if Sarvam detects English, Whisper's crisp English transcript is already ready
-    const whisperPromise = runGroqWhisper('en', whisperCtrl.signal, false).catch(() => null);
+    const sarvamTimeoutId = setTimeout(() => sarvamCtrl.abort(), SARVAM_STT_FAST_TIMEOUT_MS);
+    const hedgeDelayMs = mode === 'te' ? SARVAM_STT_HEDGE_DELAY_TE_MS : SARVAM_STT_HEDGE_DELAY_AUTO_MS;
 
+    let hedgeTimer = null;
     try {
-      const sarvamRes = await runSarvamStt('unknown', sarvamCtrl.signal);
-      const sarvamText = sarvamRes?.text || '';
-      const acCode = String(sarvamRes?.languageCode || '');
-      const isIndicResult = INDIC_SCRIPT_RE.test(sarvamText) || INDIC_LANG_CODE_RE.test(acCode);
+      return await new Promise((resolve, reject) => {
+        let settled = false;
+        let sarvamDone = false;
+        let groqStarted = false;
+        let groqDone = false;
+        let lastErr = null;
 
-      if (isIndicResult && sarvamText) {
-        whisperCtrl.abort();
-        return sarvamRes;
-      }
+        const finish = (result) => {
+          if (settled) return;
+          settled = true;
+          if (hedgeTimer) clearTimeout(hedgeTimer);
+          sarvamCtrl.abort();
+          groqCtrl.abort();
+          resolve(result);
+        };
 
-      // Sarvam detected English (or returned Latin English text): prefer Whisper for English accuracy
-      const whisperRes = await whisperPromise;
-      if (whisperRes?.text) {
-        return whisperRes;
-      }
-      return sarvamRes;
-    } catch (err) {
-      if (controller.signal.aborted) throw err;
-      if (err?.name === 'AbortError') {
-        sarvamSttCooldownUntil = Date.now() + 30000;
-      }
-      if (!allowFallback) throw err;
-      if (hintLang === 'en') {
-        const wRes = await whisperPromise;
-        if (wRes) return wRes;
-      }
-      whisperCtrl.abort();
-      return await runGroqWhisper(null, controller.signal, false);
+        const maybeFail = () => {
+          if (settled) return;
+          if (controller.signal.aborted) {
+            settled = true;
+            if (hedgeTimer) clearTimeout(hedgeTimer);
+            reject(new DOMException('Aborted', 'AbortError'));
+            return;
+          }
+          if (sarvamDone && groqDone) {
+            settled = true;
+            if (hedgeTimer) clearTimeout(hedgeTimer);
+            if (lastErr) reject(lastErr);
+            else resolve({ text: '', languageCode: null, languageProbability: 0 });
+          }
+        };
+
+        const startGroq = () => {
+          if (settled || groqStarted || controller.signal.aborted) return;
+          groqStarted = true;
+          runGroqWhisper(null, groqCtrl.signal)
+            .then((res) => {
+              groqDone = true;
+              if (res?.text || sarvamDone) {
+                finish(res);
+              } else {
+                maybeFail();
+              }
+            })
+            .catch((err) => {
+              groqDone = true;
+              if (!controller.signal.aborted) lastErr = err;
+              maybeFail();
+            });
+        };
+
+        hedgeTimer = setTimeout(() => {
+          if (!settled && !sarvamDone) {
+            console.warn('[Live] Sarvam STT slow hedge -> racing Groq Whisper');
+            startGroq();
+          }
+        }, hedgeDelayMs);
+
+        runSarvamStt(sarvamCtrl.signal)
+          .then((res) => {
+            sarvamDone = true;
+            if (res?.text) {
+              finish(res);
+            } else {
+              startGroq();
+              maybeFail();
+            }
+          })
+          .catch((err) => {
+            sarvamDone = true;
+            if (err?.name === 'AbortError' && !controller.signal.aborted) {
+              sarvamSttCooldownUntil = Date.now() + 30000;
+            }
+            if (!controller.signal.aborted) lastErr = err;
+            startGroq();
+            maybeFail();
+          });
+      });
     } finally {
-      clearTimeout(sarvamTimer);
+      clearTimeout(sarvamTimeoutId);
+      if (hedgeTimer) clearTimeout(hedgeTimer);
       unlinkSarvam();
-      unlinkWhisper();
+      unlinkGroq();
     }
   } finally {
     clearTimeout(timeoutId);
@@ -165,8 +192,8 @@ export async function fetchSTTWithMeta(wavBlob, mode = 'auto', allowFallback = f
   }
 }
 
-export async function fetchSTTTranscript(wavBlob, mode = 'auto', allowFallback = false, signal = null, hintLang = 'en') {
-  const res = await fetchSTTWithMeta(wavBlob, mode, allowFallback, signal, hintLang);
+export async function fetchSTTTranscript(wavBlob, mode = 'auto', allowFallback = false, signal = null) {
+  const res = await fetchSTTWithMeta(wavBlob, mode, allowFallback, signal);
   return res?.text || '';
 }
 
@@ -241,13 +268,14 @@ export async function fetchTtsChunkAudio(
       target_language_code: targetLang,
       model: sarvamModel,
       speaker,
-      pace: targetLang.startsWith('te') ? 1.03 : 1.0,
+      pace: 1.0,
       enable_preprocessing: true,
       speech_sample_rate: 24000,
-      output_audio_codec: 'mp3',
-      temperature: sarvamModel === 'bulbul:v3' ? 0.55 : 0.45
+      output_audio_codec: 'mp3'
     };
-    if (sarvamModel !== 'bulbul:v3') {
+    if (sarvamModel === 'bulbul:v3') {
+      body.temperature = 0.65;
+    } else {
       body.pitch = 0.0;
       body.loudness = 1.0;
     }

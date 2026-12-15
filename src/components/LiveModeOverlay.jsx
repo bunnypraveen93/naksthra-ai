@@ -6,24 +6,15 @@ export function LiveModeOverlay({
   liveStatusText,
   liveTranscript,
   tapBlink,
-  liveLangMode = 'auto',
   liveOrbGlowRef,
   livePlayerRef,
   onClose,
   onOrbTap,
-  onInterrupt,
-  onSelectLangMode
+  onInterrupt
 }) {
   const modalClasses = ['live-modal'];
   if (isLiveActive) modalClasses.push('active');
   if (liveState) modalClasses.push(liveState);
-
-  const sttBadgeText =
-    liveLangMode === 'te'
-      ? 'Sarvam STT · తెలుగు'
-      : liveLangMode === 'en'
-        ? 'Whisper STT · English'
-        : 'Auto STT · తెలుగు (Sarvam) / English (Whisper)';
 
   return (
     <>
@@ -44,26 +35,6 @@ export function LiveModeOverlay({
               Nakshatra <span className="gradient-text">AI</span>
             </span>
           </div>
-
-          <div className="live-stt-switch" role="group" aria-label="Voice Language & STT Engine">
-            {[
-              { id: 'auto', label: 'Auto', title: 'Auto (Telugu → Sarvam, English → Whisper)' },
-              { id: 'te', label: 'తెలుగు', title: 'Telugu (Sarvam STT)' },
-              { id: 'en', label: 'English', title: 'English (Whisper STT)' }
-            ].map((opt) => (
-              <button
-                key={opt.id}
-                type="button"
-                className={liveLangMode === opt.id ? 'live-stt-btn active' : 'live-stt-btn'}
-                onClick={() => onSelectLangMode?.(opt.id)}
-                title={opt.title}
-                aria-pressed={liveLangMode === opt.id}
-              >
-                {opt.label}
-              </button>
-            ))}
-          </div>
-
           <button
             type="button"
             className="live-close-btn"
@@ -111,7 +82,6 @@ export function LiveModeOverlay({
             <div className="live-state-text" id="liveStateText" role="status" aria-live="polite">
               {liveStatusText}
             </div>
-            <div className="live-stt-badge">{sttBadgeText}</div>
             <div className="live-transcript-box" id="liveTranscript">
               {liveTranscript}
             </div>

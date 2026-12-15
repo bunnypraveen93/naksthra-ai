@@ -48,12 +48,12 @@ function createAudioContext() {
   }
 }
 
-function trimAudioBufferSilence(ctx, buffer, threshold = 0.0025) {
+function trimAudioBufferSilence(ctx, buffer, threshold = 0.005) {
   if (!ctx || !buffer || buffer.length < 256) return buffer;
   const ch0 = buffer.getChannelData(0);
   const sr = buffer.sampleRate;
-  const leadPad = Math.floor(sr * 0.022);
-  const tailPad = Math.floor(sr * 0.038);
+  const leadPad = Math.floor(sr * 0.012);
+  const tailPad = Math.floor(sr * 0.018);
   let start = 0;
   while (start < ch0.length && Math.abs(ch0[start]) < threshold) start++;
   let end = ch0.length - 1;
@@ -64,15 +64,8 @@ function trimAudioBufferSilence(ctx, buffer, threshold = 0.0025) {
   const trimmedLen = eIdx - sIdx;
   if (trimmedLen <= 0 || trimmedLen >= buffer.length * 0.96) return buffer;
   const out = ctx.createBuffer(buffer.numberOfChannels, trimmedLen, sr);
-  const fadeSamples = Math.min(Math.floor(sr * 0.004), Math.floor(trimmedLen / 6));
   for (let c = 0; c < buffer.numberOfChannels; c++) {
-    const dst = out.getChannelData(c);
-    dst.set(buffer.getChannelData(c).subarray(sIdx, eIdx));
-    for (let f = 0; f < fadeSamples; f++) {
-      const g = f / fadeSamples;
-      dst[f] *= g;
-      dst[trimmedLen - 1 - f] *= g;
-    }
+    out.getChannelData(c).set(buffer.getChannelData(c).subarray(sIdx, eIdx));
   }
   return out;
 }
@@ -491,9 +484,9 @@ export function useLiveMode({
         const src = ctx.createBufferSource();
         src.buffer = decoded;
         src.connect(destNode);
-        const startAt = Math.max(ctx.currentTime + 0.015, nextScheduleTime);
+        const startAt = Math.max(ctx.currentTime + 0.008, nextScheduleTime - 0.008);
         src.start(startAt);
-        nextScheduleTime = startAt + decoded.duration + 0.09;
+        nextScheduleTime = startAt + decoded.duration;
         activeAudioSourcesRef.current.push(src);
         lastSource = src;
         scheduledCount++;
@@ -627,7 +620,6 @@ export function useLiveMode({
         const spokenKey = clean.toLowerCase().replace(/\s+/g, ' ');
         if (spoken.has(spokenKey)) return;
         spoken.add(spokenKey);
-        const endsWithSentence = /[.!?\u0964]["')\]]*\s*$/.test(clean);
         const v = resolveTtsVoice(clean, hintLang);
         // Fetch & decode run in parallel immediately so chunk N+1 is ready before chunk N finishes
         const decodedPromise = fetchTtsChunkAudio(clean, v.targetLang, v.speaker, v.useEl, signal, v.model)
@@ -653,49 +645,45 @@ export function useLiveMode({
           const src = ctx.createBufferSource();
           src.buffer = entry.decoded;
           src.connect(ensureLivePlaybackNodes(ctx));
-          const startAt = Math.max(ctx.currentTime + 0.015, nextTime);
+          const startAt = Math.max(ctx.currentTime + 0.008, nextTime - 0.008);
           src.start(startAt);
-          nextTime = startAt + entry.decoded.duration + (endsWithSentence ? 0.095 : 0.045);
+          nextTime = startAt + entry.decoded.duration;
           activeAudioSourcesRef.current.push(src);
           lastSource = src;
           scheduled++;
         });
       }
 
-      // Split only on complete sentences (or long >120-char clauses) so Telugu/English prosody stays natural without stretched fragments
+      // Split on complete sentences so Telugu prosody stays whole (no mid-phrase stretched words or gaps)
       function drain(final) {
-        // Normalize mid-stream ellipses before matching sentence boundaries so '...' never causes a 1-word TTS split
-        buf = buf.replace(/(\.{2,}|…+)(?=\s)/g, ', ');
         while (true) {
-          const minSent = count === 0 ? 32 : 48;
+          const minSent = count === 0 ? 16 : 36;
           const re = /[.!?\u0964]+["')\]]*(?=\s)/g;
           let m;
           let cut = -1;
           while ((m = re.exec(buf))) {
             const end = m.index + m[0].length;
-            const beforeDot = buf.slice(Math.max(0, m.index - 4), m.index);
-            if (m[0] === '.' && /(?:^|\s)(?:Dr|Mr|Ms|Rs|\d+)$/i.test(beforeDot)) continue;
             if (end >= minSent) {
               cut = end;
               break;
             }
           }
-          const minClause = count === 0 ? 120 : 165;
+          const minClause = count === 0 ? 72 : 130;
           if (cut < 0 && !final && buf.length >= minClause) {
             const clauseRe = /[,;\u2014\u2013]+(?=\s)/g;
             let cm;
             while ((cm = clauseRe.exec(buf))) {
               const cEnd = cm.index + cm[0].length;
-              if (cEnd >= 60) {
+              if (cEnd >= 32) {
                 cut = cEnd;
                 break;
               }
             }
           }
-          const maxBeforeSpace = count === 0 ? 155 : 195;
+          const maxBeforeSpace = count === 0 ? 85 : 145;
           if (cut < 0 && !final && buf.length >= maxBeforeSpace) {
             const sp = buf.lastIndexOf(' ', maxBeforeSpace);
-            if (sp >= (count === 0 ? 75 : 95)) cut = sp;
+            if (sp >= (count === 0 ? 36 : 70)) cut = sp;
           }
           if (cut < 0) break;
           emit(buf.slice(0, cut));
@@ -922,11 +910,10 @@ export function useLiveMode({
       );
       try {
         const sttT0 = performance.now();
-        const hintLang = lastLiveTurnLangRef.current || currentLanguageRef.current || 'en';
-        const sttResult = await fetchSTTWithMeta(wavBlob, liveLangModeRef.current, true, signal, hintLang);
+        const sttResult = await fetchSTTWithMeta(wavBlob, liveLangModeRef.current, true, signal);
         const transcript = (sttResult?.text || '').trim();
         console.log(
-          `[Live] STT (${sttResult?.provider || 'auto'} ${sttResult?.languageCode || 'auto'} ${sttResult?.languageProbability || ''}): ${(
+          `[Live] STT (${sttResult?.languageCode || 'auto'} ${sttResult?.languageProbability || ''}): ${(
             performance.now() - sttT0
           ).toFixed(0)}ms`
         );
@@ -1205,27 +1192,11 @@ export function useLiveMode({
     interruptAI();
   }, [interruptAI]);
 
-  const setLiveLangModeDirect = useCallback(
-    (mode) => {
-      const next = mode === 'te' || mode === 'en' ? mode : 'auto';
-      liveLangModeRef.current = next;
-      setLiveLangMode(next);
-      if (next === 'te' || next === 'en') {
-        currentLanguageRef.current = next;
-        lastLiveTurnLangRef.current = next;
-      }
-    },
-    [currentLanguageRef]
-  );
-
   const cycleLiveLangMode = useCallback(() => {
     setLiveLangMode((prev) => {
       const next = prev === 'auto' ? 'te' : prev === 'te' ? 'en' : 'auto';
       liveLangModeRef.current = next;
-      if (next === 'te' || next === 'en') {
-        currentLanguageRef.current = next;
-        lastLiveTurnLangRef.current = next;
-      }
+      if (next === 'te' || next === 'en') currentLanguageRef.current = next;
       return next;
     });
   }, [currentLanguageRef]);
@@ -1273,7 +1244,6 @@ export function useLiveMode({
     handleOrbTap,
     interruptAI,
     ensurePlaybackUnlocked,
-    setLiveLangMode: setLiveLangModeDirect,
     cycleLiveLangMode
   };
 }
