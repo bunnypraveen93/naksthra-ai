@@ -2,41 +2,154 @@ import { API_ENDPOINTS } from '../config/endpoints';
 import { base64ToArrayBuffer } from '../utils/audioWav';
 
 const SARVAM_COOLDOWN_MS = 2 * 60 * 1000;
-const SARVAM_STT_FAST_TIMEOUT_MS = 3200;
-const SARVAM_STT_HEDGE_DELAY_AUTO_MS = 2300;
-const SARVAM_STT_HEDGE_DELAY_TE_MS = 2600;
-const TTS_CHUNK_TIMEOUT_MS = 9000;
+const SARVAM_TIMEOUT_COOLDOWN_MS = 25 * 1000;
+const STT_OVERALL_TIMEOUT_MS = 9000;
+const SARVAM_STT_FAST_TIMEOUT_MS = 3000;
+const SARVAM_STT_HEDGE_DELAY_AUTO_MS = 1500;
+const SARVAM_STT_HEDGE_DELAY_TE_MS = 1900;
+const SARVAM_TTS_TIMEOUT_MS = 5200;
+const ELEVENLABS_TTS_TIMEOUT_MS = 6500;
+
 let sarvamSttCooldownUntil = 0;
 let sarvamTtsCooldownUntil = 0;
 let sarvamStreamUnsupported = false;
 
+const WHISPER_LANG_MAP = {
+  english: 'en-IN',
+  en: 'en-IN',
+  telugu: 'te-IN',
+  te: 'te-IN',
+  hindi: 'hi-IN',
+  hi: 'hi-IN',
+  tamil: 'ta-IN',
+  ta: 'ta-IN',
+  kannada: 'kn-IN',
+  kn: 'kn-IN',
+  malayalam: 'ml-IN',
+  ml: 'ml-IN',
+  marathi: 'mr-IN',
+  mr: 'mr-IN',
+  bengali: 'bn-IN',
+  bn: 'bn-IN',
+  gujarati: 'gu-IN',
+  gu: 'gu-IN',
+  punjabi: 'pa-IN',
+  pa: 'pa-IN',
+  odia: 'od-IN',
+  oriya: 'od-IN',
+  or: 'od-IN',
+  spanish: 'es-ES',
+  es: 'es-ES',
+  french: 'fr-FR',
+  fr: 'fr-FR',
+  german: 'de-DE',
+  de: 'de-DE',
+  arabic: 'ar-SA',
+  ar: 'ar-SA',
+  japanese: 'ja-JP',
+  ja: 'ja-JP',
+  korean: 'ko-KR',
+  ko: 'ko-KR',
+  chinese: 'zh-CN',
+  zh: 'zh-CN'
+};
+
 function linkAbortSignal(parentSignal, childController) {
-  if (!parentSignal) return () => {};
+  if (!parentSignal) return () => { };
   if (parentSignal.aborted) {
     childController.abort();
-    return () => {};
+    return () => { };
   }
   const onAbort = () => childController.abort();
   parentSignal.addEventListener('abort', onAbort, { once: true });
   return () => parentSignal.removeEventListener('abort', onAbort);
 }
 
+// Optional helper: call once when Live Mode opens to remove Turn 1 TLS handshake delay
+export function prewarmLiveEndpoints() {
+  const baseOrigin = typeof window !== 'undefined' ? window.location.origin : 'https://localhost';
+  const urls = [
+    API_ENDPOINTS.SARVAM_STT,
+    API_ENDPOINTS.GROQ_STT,
+    API_ENDPOINTS.SARVAM_TTS_STREAM
+  ].filter(Boolean);
+
+  const origins = [
+    ...new Set(
+      urls
+        .map((u) => {
+          try {
+            return new URL(u, baseOrigin).origin;
+          } catch {
+            return null;
+          }
+        })
+        .filter(Boolean)
+    )
+  ];
+
+  for (const origin of origins) {
+    fetch(`${origin}/health`, { method: 'GET', mode: 'cors', cache: 'no-store' }).catch(() => { });
+  }
+}
+
+// Optional helper: locked English -> Groq Whisper ('en'), locked Telugu -> Sarvam ('te'), Turn 1 -> 'auto'
+export function getSttModeForSession(sessionLang = null, liveLangMode = 'auto') {
+  if (liveLangMode === 'en' || liveLangMode === 'te') return liveLangMode;
+  if (sessionLang === 'en') return 'en';
+  if (sessionLang === 'te') return 'te';
+  return 'auto';
+}
+
+function getWhisperNoSpeechStats(segments) {
+  if (!Array.isArray(segments) || segments.length === 0) {
+    return { allNoSpeech: false, avgNoSpeech: 0 };
+  }
+  let sum = 0;
+  let allNoSpeech = true;
+  for (const seg of segments) {
+    const p = Number(seg?.no_speech_prob ?? 0);
+    sum += p;
+    if (p < 0.82) allNoSpeech = false;
+  }
+  return { allNoSpeech, avgNoSpeech: sum / segments.length };
+}
+
 export async function fetchSTTWithMeta(wavBlob, mode = 'auto', allowFallback = false, signal = null) {
+  const blobSize = wavBlob?.size || 0;
+  if (!wavBlob || blobSize < 44) {
+    return { text: '', languageCode: null, languageProbability: 0, provider: 'none' };
+  }
+
   const controller = new AbortController();
-  const timeoutId = setTimeout(() => controller.abort(), 11000);
+  const timeoutId = setTimeout(() => controller.abort(), STT_OVERALL_TIMEOUT_MS);
   const unlinkMain = linkAbortSignal(signal, controller);
 
-  const cleanSttNoise = (txt, isWhisper = false) => {
-    const t = (txt || '').trim();
+  const cleanSttNoise = (txt, isWhisper = false, whisperStats = null) => {
+    const t = String(txt || '').trim();
     if (!t || /^[\s.,!?…\-–—~"'`।]+$/u.test(t)) return '';
-    if (
-      isWhisper &&
-      /^(thank you|thanks|thanks for watching|bye|you|subtitle[s]?|amara\.org)[.!\s]*$/i.test(t) &&
-      wavBlob.size < 22000
-    ) {
+
+    if (isWhisper) {
+      if (whisperStats?.allNoSpeech && t.length < 48) return '';
+      if (
+        /^(thanks for watching|thank you for watching|please subscribe|subscribe|subtitle[s]?(?:\s+by.*)?|amara\.org|mbc\s*뉴스.*)[.!\s]*$/i.test(
+          t
+        ) &&
+        blobSize < 36000
+      ) {
+        return '';
+      }
+      if (
+        /^(thank you|thanks|bye|you)[.!\s]*$/i.test(t) &&
+        (blobSize < 12000 || (whisperStats?.avgNoSpeech || 0) >= 0.6)
+      ) {
+        return '';
+      }
+    }
+
+    if (blobSize < 14000 && t.length === 1 && !/^[iaok]$/i.test(t) && !/[\u0900-\u0DFF]/.test(t)) {
       return '';
     }
-    if (wavBlob.size < 14000 && t.length === 1 && !/^[iaok]$/i.test(t) && !/[\u0900-\u0DFF]/.test(t)) return '';
     return t;
   };
 
@@ -44,75 +157,144 @@ export async function fetchSTTWithMeta(wavBlob, mode = 'auto', allowFallback = f
     const fd = new FormData();
     fd.append('file', wavBlob, 'recording.wav');
     fd.append('model', 'whisper-large-v3-turbo');
+    fd.append('response_format', 'verbose_json');
     if (languageHint) fd.append('language', languageHint);
+
     const res = await fetch(API_ENDPOINTS.GROQ_STT, { method: 'POST', body: fd, signal: reqSignal });
     if (!res.ok) throw new Error(`STT HTTP ${res.status}`);
     const data = await res.json();
+
+    const stats = getWhisperNoSpeechStats(data?.segments);
+    const cleaned = cleanSttNoise(data?.text, true, stats);
+    const detectedWhisperLang = data?.language
+      ? WHISPER_LANG_MAP[String(data.language).toLowerCase()] || null
+      : null;
+
+    let languageCode = detectedWhisperLang;
+    if (!languageCode && languageHint) {
+      languageCode = WHISPER_LANG_MAP[String(languageHint).toLowerCase()] || null;
+    }
+
+    let languageProbability = 0;
+    if (cleaned) {
+      if (languageHint === 'en') {
+        languageProbability = 0.95;
+      } else if (languageHint === 'te') {
+        languageProbability = 0.85;
+      } else if (detectedWhisperLang) {
+        languageProbability = Math.max(0.55, Math.min(0.85, 1 - stats.avgNoSpeech));
+      }
+    }
+
     return {
-      text: cleanSttNoise(data.text, true),
-      languageCode: languageHint === 'en' ? 'en-IN' : null,
-      languageProbability: languageHint === 'en' ? 1.0 : 0
+      text: cleaned,
+      languageCode,
+      languageProbability,
+      provider: 'groq'
     };
   };
 
-  const runSarvamStt = async (reqSignal) => {
+  const runSarvamStt = async (reqSignal, forcedLangCode = null) => {
+    const reqLang = forcedLangCode || (mode === 'te' ? 'te-IN' : mode === 'en' ? 'en-IN' : 'unknown');
     const fd = new FormData();
     fd.append('file', wavBlob, 'recording.wav');
     fd.append('model', 'saaras:v4');
     fd.append('mode', 'codemix');
-    fd.append('language_code', mode === 'te' ? 'te-IN' : 'unknown');
+    fd.append('language_code', reqLang);
+
     const res = await fetch(API_ENDPOINTS.SARVAM_STT, { method: 'POST', body: fd, signal: reqSignal });
     if (!res.ok) {
-      if (res.status === 400 || res.status === 402 || res.status === 404 || res.status === 429 || res.status >= 500) {
+      // Do not globally ban Sarvam on HTTP 400 (single malformed/tiny audio clip)
+      if (res.status === 402 || res.status === 404 || res.status === 429 || res.status >= 500) {
         sarvamSttCooldownUntil = Date.now() + SARVAM_COOLDOWN_MS;
       }
       throw new Error(`STT HTTP ${res.status}`);
     }
     const data = await res.json();
+    const cleaned = cleanSttNoise(data?.transcript || data?.text || '', false);
     return {
-      text: cleanSttNoise(data.transcript || data.text || '', false),
-      languageCode: data.language_code || (mode === 'te' ? 'te-IN' : null),
-      languageProbability: data.language_probability || 0
+      text: cleaned,
+      languageCode: data?.language_code || (reqLang !== 'unknown' ? reqLang : null),
+      languageProbability: Number(
+        data?.language_probability || (cleaned && reqLang !== 'unknown' ? 0.85 : 0)
+      ),
+      provider: 'sarvam'
     };
   };
 
   try {
+    const sarvamReady = Date.now() >= sarvamSttCooldownUntil;
+
+    // English mode: Groq Whisper primary, optional Sarvam en-IN fallback
     if (mode === 'en') {
-      return await runGroqWhisper('en', controller.signal);
+      try {
+        return await runGroqWhisper('en', controller.signal);
+      } catch (err) {
+        if (!allowFallback || controller.signal.aborted || !sarvamReady) throw err;
+        console.warn('[Live] Groq English STT failed -> falling back to Sarvam en-IN:', err?.message || err);
+        return await runSarvamStt(controller.signal, 'en-IN');
+      }
     }
 
-    const sarvamReady = Date.now() >= sarvamSttCooldownUntil || !allowFallback;
-    if (!sarvamReady) {
-      return await runGroqWhisper(null, controller.signal);
+    const groqFallbackHint = mode === 'te' ? 'te' : null;
+
+    if (!sarvamReady && allowFallback) {
+      return await runGroqWhisper(groqFallbackHint, controller.signal);
     }
 
     if (!allowFallback) {
       return await runSarvamStt(controller.signal);
     }
 
-    // Hedged race: give Sarvam a short head start for Indic accuracy, then launch Groq Whisper in parallel
-    // so worst-case STT never stalls behind a slow 4.5s timeout before fallback even starts.
+    // Hedged race: give Sarvam head start for Indic accuracy, then race Groq Whisper in parallel
     const sarvamCtrl = new AbortController();
     const groqCtrl = new AbortController();
     const unlinkSarvam = linkAbortSignal(controller.signal, sarvamCtrl);
     const unlinkGroq = linkAbortSignal(controller.signal, groqCtrl);
 
-    const sarvamTimeoutId = setTimeout(() => sarvamCtrl.abort(), SARVAM_STT_FAST_TIMEOUT_MS);
-    const hedgeDelayMs = mode === 'te' ? SARVAM_STT_HEDGE_DELAY_TE_MS : SARVAM_STT_HEDGE_DELAY_AUTO_MS;
+    let sarvamTimedOut = false;
+    const sarvamTimeoutId = setTimeout(() => {
+      sarvamTimedOut = true;
+      sarvamCtrl.abort();
+    }, SARVAM_STT_FAST_TIMEOUT_MS);
 
+    const hedgeDelayMs = mode === 'te' ? SARVAM_STT_HEDGE_DELAY_TE_MS : SARVAM_STT_HEDGE_DELAY_AUTO_MS;
     let hedgeTimer = null;
+
     try {
       return await new Promise((resolve, reject) => {
         let settled = false;
         let sarvamDone = false;
         let groqStarted = false;
         let groqDone = false;
+        let hasCleanEmpty = false;
         let lastErr = null;
+
+        const cleanupTimers = () => {
+          controller.signal.removeEventListener('abort', onMainAbort);
+          clearTimeout(sarvamTimeoutId);
+          if (hedgeTimer) clearTimeout(hedgeTimer);
+        };
+
+        const onMainAbort = () => {
+          if (settled) return;
+          settled = true;
+          cleanupTimers();
+          sarvamCtrl.abort();
+          groqCtrl.abort();
+          reject(new DOMException('Aborted', 'AbortError'));
+        };
+
+        if (controller.signal.aborted) {
+          onMainAbort();
+          return;
+        }
+        controller.signal.addEventListener('abort', onMainAbort, { once: true });
 
         const finish = (result) => {
           if (settled) return;
           settled = true;
-          if (hedgeTimer) clearTimeout(hedgeTimer);
+          cleanupTimers();
           sarvamCtrl.abort();
           groqCtrl.abort();
           resolve(result);
@@ -121,34 +303,37 @@ export async function fetchSTTWithMeta(wavBlob, mode = 'auto', allowFallback = f
         const maybeFail = () => {
           if (settled) return;
           if (controller.signal.aborted) {
-            settled = true;
-            if (hedgeTimer) clearTimeout(hedgeTimer);
-            reject(new DOMException('Aborted', 'AbortError'));
+            onMainAbort();
             return;
           }
           if (sarvamDone && groqDone) {
             settled = true;
-            if (hedgeTimer) clearTimeout(hedgeTimer);
-            if (lastErr) reject(lastErr);
-            else resolve({ text: '', languageCode: null, languageProbability: 0 });
+            cleanupTimers();
+            if (hasCleanEmpty || !lastErr) {
+              resolve({ text: '', languageCode: null, languageProbability: 0, provider: 'none' });
+            } else {
+              reject(lastErr);
+            }
           }
         };
 
         const startGroq = () => {
           if (settled || groqStarted || controller.signal.aborted) return;
           groqStarted = true;
-          runGroqWhisper(null, groqCtrl.signal)
+          runGroqWhisper(groqFallbackHint, groqCtrl.signal)
             .then((res) => {
               groqDone = true;
-              if (res?.text || sarvamDone) {
+              if (res?.text) {
                 finish(res);
               } else {
-                maybeFail();
+                hasCleanEmpty = true;
+                if (sarvamDone) finish(res);
+                else maybeFail();
               }
             })
             .catch((err) => {
               groqDone = true;
-              if (!controller.signal.aborted) lastErr = err;
+              if (!settled && !controller.signal.aborted) lastErr = err;
               maybeFail();
             });
         };
@@ -166,16 +351,18 @@ export async function fetchSTTWithMeta(wavBlob, mode = 'auto', allowFallback = f
             if (res?.text) {
               finish(res);
             } else {
+              hasCleanEmpty = true;
               startGroq();
               maybeFail();
             }
           })
           .catch((err) => {
             sarvamDone = true;
-            if (err?.name === 'AbortError' && !controller.signal.aborted) {
-              sarvamSttCooldownUntil = Date.now() + 30000;
+            // Only cooldown Sarvam on genuine timeout, never when aborted because Groq won the race
+            if (!settled && sarvamTimedOut && !controller.signal.aborted) {
+              sarvamSttCooldownUntil = Date.now() + SARVAM_TIMEOUT_COOLDOWN_MS;
             }
-            if (!controller.signal.aborted) lastErr = err;
+            if (!settled && !controller.signal.aborted) lastErr = err;
             startGroq();
             maybeFail();
           });
@@ -197,35 +384,61 @@ export async function fetchSTTTranscript(wavBlob, mode = 'auto', allowFallback =
   return res?.text || '';
 }
 
+function detectAudioMime(buf) {
+  if (!buf || buf.byteLength < 128) return null;
+  const b = new Uint8Array(buf);
+  // MP3 frame sync or ID3 header
+  if ((b[0] === 0xff && (b[1] & 0xe0) === 0xe0) || (b[0] === 0x49 && b[1] === 0x44 && b[2] === 0x33)) {
+    return 'audio/mpeg';
+  }
+  // WAV RIFF header
+  if (b[0] === 0x52 && b[1] === 0x49 && b[2] === 0x46 && b[3] === 0x46) {
+    return 'audio/wav';
+  }
+  // OGG / Opus
+  if (b[0] === 0x4f && b[1] === 0x67 && b[2] === 0x67 && b[3] === 0x53) {
+    return 'audio/ogg';
+  }
+  // FLAC
+  if (b[0] === 0x66 && b[1] === 0x4c && b[2] === 0x61 && b[3] === 0x43) {
+    return 'audio/flac';
+  }
+  return null;
+}
+
 async function callElevenLabsTts(chunkText, targetLang, signal) {
-  // eleven_v3 supports Telugu and regional Indic scripts; eleven_multilingual_v2 handles global/en/hi with low-latency streaming
-  const needsV3 = /^(te|ta|kn|ml|mr|bn|gu|pa|od|or)-/i.test(targetLang) || /[\u0C00-\u0C7F\u0B80-\u0DFF\u0980-\u0B7F]/.test(chunkText);
+  const safeLang = String(targetLang || 'en-IN');
+  const needsV3 =
+    /^(te|ta|kn|ml|mr|bn|gu|pa|od|or)-/i.test(safeLang) ||
+    /[\u0C00-\u0C7F\u0B80-\u0DFF\u0980-\u0B7F]/.test(chunkText);
+
   const elUrl = needsV3
     ? `${API_ENDPOINTS.ELEVENLABS_TTS}?voice_id=EXAVITQu4vr4xnSDxMaL&stream=1&output_format=mp3_22050_32`
     : `${API_ENDPOINTS.ELEVENLABS_TTS}?voice_id=EXAVITQu4vr4xnSDxMaL&stream=1&optimize_streaming_latency=4&output_format=mp3_22050_32`;
+
   const payload = needsV3
     ? {
-        text: chunkText,
-        model_id: 'eleven_v3',
-        voice_settings: {
-          stability: 0.5,
-          similarity_boost: 0.8
-        }
+      text: chunkText,
+      model_id: 'eleven_v3',
+      voice_settings: {
+        stability: 0.5,
+        similarity_boost: 0.8
       }
+    }
     : {
-        text: chunkText,
-        model_id: 'eleven_multilingual_v2',
-        voice_settings: {
-          stability: 0.28,
-          similarity_boost: 0.78,
-          style: 0.52,
-          use_speaker_boost: true,
-          speed: 1.02
-        }
-      };
+      text: chunkText,
+      model_id: 'eleven_multilingual_v2',
+      voice_settings: {
+        stability: 0.28,
+        similarity_boost: 0.78,
+        style: 0.52,
+        use_speaker_boost: true,
+        speed: 1.02
+      }
+    };
 
   const elCtrl = new AbortController();
-  const elTimer = setTimeout(() => elCtrl.abort(), TTS_CHUNK_TIMEOUT_MS);
+  const elTimer = setTimeout(() => elCtrl.abort(), ELEVENLABS_TTS_TIMEOUT_MS);
   const unlink = linkAbortSignal(signal, elCtrl);
   try {
     const elRes = await fetch(elUrl, {
@@ -236,19 +449,13 @@ async function callElevenLabsTts(chunkText, targetLang, signal) {
     });
     if (!elRes.ok) throw new Error(`ElevenLabs HTTP ${elRes.status}`);
     const buf = await elRes.arrayBuffer();
-    if (!buf || buf.byteLength <= 256) throw new Error('ElevenLabs empty audio');
-    return { arrayBuffer: buf, mimeType: 'audio/mpeg', provider: 'elevenlabs' };
+    const mimeType = detectAudioMime(buf);
+    if (!mimeType || buf.byteLength <= 256) throw new Error('ElevenLabs invalid or empty audio');
+    return { arrayBuffer: buf, mimeType, provider: 'elevenlabs' };
   } finally {
     clearTimeout(elTimer);
     unlink();
   }
-}
-
-function detectAudioMime(buf) {
-  const bytes = new Uint8Array(buf);
-  return (bytes[0] === 0xff && (bytes[1] & 0xe0) === 0xe0) || (bytes[0] === 0x49 && bytes[1] === 0x44 && bytes[2] === 0x33)
-    ? 'audio/mpeg'
-    : 'audio/wav';
 }
 
 export async function fetchTtsChunkAudio(
@@ -259,13 +466,29 @@ export async function fetchTtsChunkAudio(
   signal,
   sarvamModel = 'bulbul:v4-flash'
 ) {
-  const callSarvamTts = async () => {
-    if (Date.now() < sarvamTtsCooldownUntil) {
+  const cleanText = String(chunkText || '').trim();
+  if (!cleanText || !/[\p{L}\p{N}]/u.test(cleanText)) {
+    return null;
+  }
+
+  const safeLang = String(targetLang || 'en-IN');
+
+  const decodeSarvamJson = (ttsData) => {
+    const audioBase64 = ttsData?.audios?.[0] || ttsData?.audio || ttsData?.audio_content;
+    if (!audioBase64) throw new Error('Sarvam empty base64 audio');
+    const buf = base64ToArrayBuffer(audioBase64);
+    const mimeType = detectAudioMime(buf);
+    if (!mimeType) throw new Error('Sarvam invalid audio buffer');
+    return { arrayBuffer: buf, mimeType, base64Audio: audioBase64, provider: 'sarvam' };
+  };
+
+  const callSarvamTts = async (bypassCooldown = false) => {
+    if (!bypassCooldown && Date.now() < sarvamTtsCooldownUntil) {
       throw new Error('Sarvam TTS cooldown');
     }
     const body = {
-      text: chunkText,
-      target_language_code: targetLang,
+      text: cleanText,
+      target_language_code: safeLang,
       model: sarvamModel,
       speaker,
       pace: 1.0,
@@ -281,8 +504,19 @@ export async function fetchTtsChunkAudio(
     }
 
     const ttsCtrl = new AbortController();
-    const ttsTimer = setTimeout(() => ttsCtrl.abort(), TTS_CHUNK_TIMEOUT_MS);
+    let sarvamTtsTimedOut = false;
+    const ttsTimer = setTimeout(() => {
+      sarvamTtsTimedOut = true;
+      ttsCtrl.abort();
+    }, SARVAM_TTS_TIMEOUT_MS);
     const unlink = linkAbortSignal(signal, ttsCtrl);
+
+    const recordSarvamCooldown = (status) => {
+      if (status === 402 || status === 429 || status >= 500) {
+        sarvamTtsCooldownUntil = Date.now() + SARVAM_COOLDOWN_MS;
+      }
+    };
+
     try {
       if (!sarvamStreamUnsupported) {
         const streamRes = await fetch(API_ENDPOINTS.SARVAM_TTS_STREAM, {
@@ -294,22 +528,17 @@ export async function fetchTtsChunkAudio(
         if (streamRes.status === 404 || streamRes.status === 405) {
           sarvamStreamUnsupported = true;
         } else if (!streamRes.ok) {
-          if (streamRes.status === 402 || streamRes.status === 429 || streamRes.status === 503) {
-            sarvamTtsCooldownUntil = Date.now() + SARVAM_COOLDOWN_MS;
-          }
+          recordSarvamCooldown(streamRes.status);
           throw new Error(`Sarvam HTTP ${streamRes.status}`);
         } else {
           const ct = (streamRes.headers.get('content-type') || '').toLowerCase();
           if (ct.includes('application/json')) {
-            const ttsData = await streamRes.json();
-            const audioBase64 = ttsData.audios?.[0] || ttsData.audio || ttsData.audio_content;
-            if (!audioBase64) return null;
-            const buf = base64ToArrayBuffer(audioBase64);
-            return { arrayBuffer: buf, mimeType: detectAudioMime(buf), base64Audio: audioBase64, provider: 'sarvam' };
+            return decodeSarvamJson(await streamRes.json());
           }
           const buf = await streamRes.arrayBuffer();
-          if (!buf || buf.byteLength <= 128) return null;
-          return { arrayBuffer: buf, mimeType: detectAudioMime(buf), provider: 'sarvam' };
+          const mimeType = detectAudioMime(buf);
+          if (!mimeType) throw new Error('Sarvam stream invalid or empty audio');
+          return { arrayBuffer: buf, mimeType, provider: 'sarvam' };
         }
       }
 
@@ -320,16 +549,16 @@ export async function fetchTtsChunkAudio(
         body: JSON.stringify(body)
       });
       if (!sRes.ok) {
-        if (sRes.status === 402 || sRes.status === 429 || sRes.status === 503) {
-          sarvamTtsCooldownUntil = Date.now() + SARVAM_COOLDOWN_MS;
-        }
+        recordSarvamCooldown(sRes.status);
         throw new Error(`Sarvam HTTP ${sRes.status}`);
       }
-      const ttsData = await sRes.json();
-      const audioBase64 = ttsData.audios?.[0] || ttsData.audio || ttsData.audio_content;
-      if (!audioBase64) return null;
-      const buf = base64ToArrayBuffer(audioBase64);
-      return { arrayBuffer: buf, mimeType: detectAudioMime(buf), base64Audio: audioBase64, provider: 'sarvam' };
+      return decodeSarvamJson(await sRes.json());
+    } catch (err) {
+      // Short cooldown on genuine Sarvam TTS timeout so remaining chunks in the same reply don't stall
+      if (sarvamTtsTimedOut && !signal?.aborted) {
+        sarvamTtsCooldownUntil = Date.now() + SARVAM_TIMEOUT_COOLDOWN_MS;
+      }
+      throw err;
     } finally {
       clearTimeout(ttsTimer);
       unlink();
@@ -338,19 +567,19 @@ export async function fetchTtsChunkAudio(
 
   if (preferElevenLabs || Date.now() < sarvamTtsCooldownUntil) {
     try {
-      return await callElevenLabsTts(chunkText, targetLang, signal);
+      return await callElevenLabsTts(cleanText, safeLang, signal);
     } catch (e) {
-      if (e?.name === 'AbortError') throw e;
+      if (signal?.aborted) throw e;
       console.warn('[Live] ElevenLabs fallback to Sarvam:', e?.message || e);
-      return await callSarvamTts();
+      return await callSarvamTts(true);
     }
   }
 
   try {
-    return await callSarvamTts();
+    return await callSarvamTts(false);
   } catch (e) {
-    if (e?.name === 'AbortError') throw e;
+    if (signal?.aborted) throw e;
     console.warn('[Live] Sarvam TTS failed, failing over to ElevenLabs:', e?.message || e);
-    return await callElevenLabsTts(chunkText, targetLang, signal);
+    return await callElevenLabsTts(cleanText, safeLang, signal);
   }
 }

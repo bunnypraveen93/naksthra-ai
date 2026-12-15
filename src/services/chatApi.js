@@ -1,6 +1,4 @@
 import { API_ENDPOINTS } from '../config/endpoints';
-import { SYSTEM_PROMPT, getFewShotExamples } from '../config/prompts';
-import { getLangDirective } from '../utils/language';
 import { cleanTeluguOutput } from '../utils/textCleaners';
 import { getClientMeta } from './analytics';
 import {
@@ -15,9 +13,12 @@ export async function sendChatCompletion({
   combinedSystem,
   isDeep,
   isHowTo,
-  signal
+  signal,
+  language = null
 }) {
   await Promise.race([warmNakshatraLocation(), new Promise((r) => setTimeout(r, 350))]);
+
+  const cleanMessages = (Array.isArray(messages) ? messages : []).filter((m) => m && m.role !== 'system');
 
   const response = await fetch(API_ENDPOINTS.GROQ_CHAT, {
     method: 'POST',
@@ -27,13 +28,14 @@ export async function sendChatCompletion({
       model: 'openai/gpt-oss-120b',
       mode: 'chat',
       reasoning_effort: isDeep ? 'high' : 'medium',
-      temperature: isDeep ? 0.15 : isHowTo ? 0.2 : 0.4,
+      temperature: isDeep ? 0.15 : isHowTo ? 0.2 : 0.38,
       max_tokens: isDeep || isHowTo ? 2400 : 1800,
+      ...(language ? { language } : {}),
       city: nakshatraClientLocation.city || null,
       location: getClientLocationPayload(),
       timezone: getClientTimezone(),
       client_meta: getClientMeta('/chat.html'),
-      messages: [{ role: 'system', content: combinedSystem }, ...messages]
+      messages: cleanMessages
     })
   });
 
@@ -45,52 +47,67 @@ export async function sendChatCompletion({
 }
 
 export async function continueChatCompletion({ historySlice, currentReplyText, currentLanguage }) {
+  const cleanHistory = (Array.isArray(historySlice) ? historySlice : []).filter((m) => m && m.role !== 'system');
+
   const res = await fetch(API_ENDPOINTS.GROQ_CHAT, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({
       model: 'openai/gpt-oss-120b',
       mode: 'chat',
+      language: currentLanguage || undefined,
       max_tokens: 2000,
       client_meta: getClientMeta('/chat.html'),
       messages: [
-        { role: 'system', content: `${SYSTEM_PROMPT}\n\n${getLangDirective(currentLanguage)}` },
-        ...historySlice,
+        ...cleanHistory,
         { role: 'assistant', content: currentReplyText },
-        { role: 'user', content: 'Continue exactly where you stopped using the same clean headings and bullets. Do not repeat.' }
+        {
+          role: 'user',
+          content: 'Continue exactly where you stopped using the same clean headings and bullets. Do not repeat.'
+        }
       ]
     })
   });
   if (!res.ok) throw new Error(`HTTP ${res.status}`);
   const data = await res.json();
-  return cleanTeluguOutput(data.response || data.reply || data.choices?.[0]?.message?.content || '');
+  return cleanTeluguOutput(data.response || data.reply || data.choices?.[0]?.message?.content || '', 'chat');
 }
 
-function buildLiveRequestPayload({ model, effort, maxTokens, historyMsgs, turnLang, prevLang, sttMeta, stream }) {
+function buildLiveRequestPayload({
+  model,
+  effort,
+  maxTokens,
+  extraDirective,
+  historyMsgs,
+  turnLang,
+  prevLang,
+  sttMeta,
+  stream
+}) {
+  const cleanHistory = (Array.isArray(historyMsgs) ? historyMsgs : []).filter((m) => m && m.role !== 'system');
+
   return {
     model,
     mode: 'live',
     ...(stream ? { stream: true } : {}),
-    reasoning_effort: effort,
-    temperature: 0.72,
+    reasoning_effort: effort || 'low',
+    temperature: 0.42,
     max_tokens: maxTokens,
     language: turnLang,
     prev_language: prevLang || turnLang,
     script_preference: 'native',
+    ...(extraDirective ? { extra_directive: String(extraDirective).trim() } : {}),
     city: nakshatraClientLocation.city || null,
     location: getClientLocationPayload(),
     stt_meta: sttMeta
       ? {
-          languageCode: sttMeta.languageCode || null,
-          languageProbability: Number(sttMeta.languageProbability || 0)
-        }
+        languageCode: sttMeta.languageCode || null,
+        languageProbability: Number(sttMeta.languageProbability || 0)
+      }
       : null,
     timezone: getClientTimezone(),
     client_meta: getClientMeta('/chat.html#live'),
-    messages: [
-      ...(turnLang !== 'te' && historyMsgs.length <= 1 ? getFewShotExamples(turnLang, 'live').slice(0, 1) : []),
-      ...historyMsgs
-    ]
+    messages: cleanHistory
   };
 }
 
@@ -98,7 +115,7 @@ export async function callLiveChatModel(
   model,
   effort,
   maxTokens,
-  _systemPrompt,
+  systemPrompt,
   historyMsgs,
   signal,
   turnLang,
@@ -114,6 +131,7 @@ export async function callLiveChatModel(
         model,
         effort,
         maxTokens,
+        extraDirective: systemPrompt,
         historyMsgs,
         turnLang,
         prevLang,
@@ -127,14 +145,14 @@ export async function callLiveChatModel(
     throw new Error(errBody?.error || `HTTP ${res.status}`);
   }
   const data = await res.json();
-  return cleanTeluguOutput(data.response || data.choices?.[0]?.message?.content || '');
+  return cleanTeluguOutput(data.response || data.choices?.[0]?.message?.content || '', 'live');
 }
 
 export async function streamLiveChatModel(
   model,
   effort,
   maxTokens,
-  _systemPrompt,
+  systemPrompt,
   historyMsgs,
   signal,
   turnLang,
@@ -151,6 +169,7 @@ export async function streamLiveChatModel(
         model,
         effort,
         maxTokens,
+        extraDirective: systemPrompt,
         historyMsgs,
         turnLang,
         prevLang,
@@ -163,21 +182,24 @@ export async function streamLiveChatModel(
   const contentType = (res.headers.get('content-type') || '').toLowerCase();
   if (contentType.includes('application/json') || !res.body) {
     const jsonData = await res.json().catch(() => null);
-    const full = cleanTeluguOutput(jsonData?.response || jsonData?.choices?.[0]?.message?.content || '');
+    const full = cleanTeluguOutput(jsonData?.response || jsonData?.choices?.[0]?.message?.content || '', 'live');
     if (full) onDelta(full);
     return full;
   }
+
   const reader = res.body.getReader();
   const dec = new TextDecoder();
   let acc = '';
   let carry = '';
   let inThink = false;
+
   while (true) {
     const { done, value } = await reader.read();
     if (done) break;
     carry += dec.decode(value, { stream: true });
     const lines = carry.split('\n');
     carry = lines.pop();
+
     for (const ln of lines) {
       const s = ln.trim();
       if (!s.startsWith('data:')) continue;
@@ -186,22 +208,37 @@ export async function streamLiveChatModel(
       try {
         let d = JSON.parse(p).choices?.[0]?.delta?.content || '';
         if (!d) continue;
-        if (d.includes('<think>')) {
-          inThink = true;
-          d = d.split('<think>')[0];
+
+        let visible = '';
+        let rest = d;
+        while (rest.length > 0) {
+          if (inThink) {
+            const closeIdx = rest.indexOf('</think>');
+            if (closeIdx === -1) {
+              rest = '';
+            } else {
+              inThink = false;
+              rest = rest.slice(closeIdx + 8);
+            }
+          } else {
+            const openIdx = rest.indexOf('<think>');
+            if (openIdx === -1) {
+              visible += rest;
+              rest = '';
+            } else {
+              visible += rest.slice(0, openIdx);
+              inThink = true;
+              rest = rest.slice(openIdx + 7);
+            }
+          }
         }
-        if (inThink) {
-          if (d.includes('</think>')) {
-            inThink = false;
-            d = d.split('</think>').slice(1).join('');
-          } else continue;
+
+        if (visible) {
+          acc += visible;
+          onDelta(visible);
         }
-        if (d) {
-          acc += d;
-          onDelta(d);
-        }
-      } catch {}
+      } catch { }
     }
   }
-  return cleanTeluguOutput(acc);
+  return cleanTeluguOutput(acc, 'live');
 }

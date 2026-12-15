@@ -15,49 +15,283 @@ import {
 import { cleanTeluguOutput, sanitizeForSpeech, splitSpeechChunks } from '../utils/textCleaners';
 
 /* ------------------------------------------------------------------ */
-/* LATENCY / CALL-FEEL TUNING KNOBS (change these to fine-tune)        */
+/* LATENCY, NOISE GUARD & CALL-FEEL TUNING KNOBS                      */
 /* ------------------------------------------------------------------ */
-const FRAME_SIZE = 1024; // mic frame size (smaller = faster reaction, ~21ms at 48kHz)
+const FRAME_SIZE = 1024;
+const VAD_POLL_MS = 20;
 
-// End-of-speech detection (balanced to avoid mid-breath cutoffs that abort & restart turns)
-const SILENCE_HANG_SHORT_MS = 350; // silence needed to end a short sentence
-const SILENCE_HANG_LONG_MS = 460; // silence needed to end a long sentence
+// Adaptive end-of-speech endpointing (fast turnaround + consonant tail preservation)
+const SILENCE_HANG_SHORT_MS = 350;
+const SILENCE_HANG_LONG_MS = 470;
+const TAIL_PAD_MS = 150;
 const MAX_UTTERANCE_MS = 12000;
+const MIN_UTTERANCE_MS = 220;
+const LISTEN_ONSET_MS = 95;
 
-// Barge-in: user can interrupt AI by just talking (like a real phone call)
-const BARGE_IN_ENABLED = true; // set false if loudspeaker echo causes false interrupts
-const BARGE_IN_MIN_RMS = 0.045; // mic loudness needed to interrupt while AI speaks
-const BARGE_IN_SPEAKING_MS = 240; // sustained voice needed to interrupt AI speech
-const BARGE_IN_THINKING_MS = 180; // sustained voice needed to interrupt while thinking
-const BARGE_IN_GRACE_MS = 450; // ignore interrupts right after AI starts speaking
+// Smart Barge-in (duck first, interrupt only on sustained primary-user human speech)
+const BARGE_IN_ENABLED = true;
+const BARGE_IN_GRACE_MS = 300;
+const BARGE_IN_DUCK_MS = 150;
+const BARGE_IN_SPEAKING_MS = 300;
+const BARGE_IN_THINKING_MS = 270;
+const BARGE_IN_FADE_SEC = 0.035;
 
-const RESTART_LISTEN_DELAY_MS = 20; // delay before listening again after AI finishes
-const AFTER_AI_COOLDOWN_MS = 90; // ignore tiny echo tail right after AI audio ends
+const RESTART_LISTEN_DELAY_MS = 15;
+const AFTER_AI_COOLDOWN_MS = 210;
 const LIVE_HISTORY_TURNS = 6;
+const MAX_TTS_PREFETCH = 2;
+const MAX_PROFILE_FRAMES = 120;
 
 const GENERIC_PLACEHOLDERS_RE =
   /^(Connecting\.\.\.|Listening\.\.\.|Thinking\.\.\.|కనెక్ట్ అవుతోంది\.\.\.|ఏంటి విశేషాలు\?|వింటున్నాను\.\.\.|ఆలోచిస్తున్నాను\.\.\.)$/i;
 
-function createAudioContext() {
+const CAPTURE_WORKLET_CODE = `
+class LivePcmCaptureProcessor extends AudioWorkletProcessor {
+  process(inputs) {
+    const ch = inputs[0] && inputs[0][0];
+    if (ch && ch.length) {
+      this.port.postMessage(new Float32Array(ch));
+    }
+    return true;
+  }
+}
+registerProcessor('live-pcm-capture', LivePcmCaptureProcessor);
+`;
+
+function createAudioContext(targetSampleRate = null) {
   const AC = window.AudioContext || window.webkitAudioContext;
   if (!AC) return null;
   try {
-    return new AC({ latencyHint: 'interactive' });
+    const opts = { latencyHint: 'interactive' };
+    if (targetSampleRate) opts.sampleRate = targetSampleRate;
+    return new AC(opts);
   } catch {
-    return new AC();
+    try {
+      return new AC({ latencyHint: 'interactive' });
+    } catch {
+      return new AC();
+    }
   }
 }
 
-function trimAudioBufferSilence(ctx, buffer, threshold = 0.005) {
+function linkAbortSignal(parentSignal, childCtrl) {
+  if (!parentSignal) return () => { };
+  if (parentSignal.aborted) {
+    childCtrl.abort();
+    return () => { };
+  }
+  const onAbort = () => childCtrl.abort();
+  parentSignal.addEventListener('abort', onAbort, { once: true });
+  return () => parentSignal.removeEventListener('abort', onAbort);
+}
+
+function resolveSttMode(sessionLang, liveLangMode) {
+  if (liveLangMode === 'en' || liveLangMode === 'te') return liveLangMode;
+  if (sessionLang === 'en') return 'en';
+  if (sessionLang === 'te') return 'te';
+  return 'auto';
+}
+
+function prewarmWorkerOrigins() {
+  const urls = [
+    API_ENDPOINTS.HEALTH,
+    API_ENDPOINTS.SARVAM_STT,
+    API_ENDPOINTS.GROQ_STT,
+    API_ENDPOINTS.SARVAM_TTS_STREAM
+  ].filter(Boolean);
+  const origins = [
+    ...new Set(
+      urls
+        .map((u) => {
+          try {
+            return new URL(u, window.location.origin).origin;
+          } catch {
+            return null;
+          }
+        })
+        .filter(Boolean)
+    )
+  ];
+  for (const origin of origins) {
+    fetch(`${origin}/health`, { method: 'GET', mode: 'cors', cache: 'no-store' }).catch(() => { });
+  }
+}
+
+// Removes ellipses, dashes, and repeated punctuation that cause Sarvam/ElevenLabs slow-stretch & rush lag
+function normalizeForSteadyProsody(text) {
+  const clean = sanitizeForSpeech(text);
+  if (!clean) return '';
+  return clean
+    .replace(/\.{2,}|…+/g, ', ')
+    .replace(/\s*[—–]+\s*/g, ', ')
+    .replace(/([!?]){2,}/g, '$1')
+    .replace(/,\s*,+/g, ',')
+    .replace(/^[,.\s]+/, '')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+function cosineSimilarity(a, b) {
+  if (!a || !b || a.length !== b.length) return 1;
+  let dot = 0;
+  let magA = 0;
+  let magB = 0;
+  for (let i = 0; i < a.length; i++) {
+    dot += a[i] * b[i];
+    magA += a[i] * a[i];
+    magB += b[i] * b[i];
+  }
+  const denom = Math.sqrt(magA) * Math.sqrt(magB);
+  return denom > 1e-8 ? dot / denom : 0;
+}
+
+// First-peak autocorrelation human pitch (75Hz-340Hz) + ZCR (eliminates octave-halving self-rejection)
+function analyzeTimeDomain(timeData, sampleRate) {
+  const n = timeData.length;
+  let energy = 0;
+  let zeroCrossings = 0;
+  for (let i = 0; i < n; i++) {
+    const x = timeData[i];
+    energy += x * x;
+    if (i > 0 && ((x >= 0 && timeData[i - 1] < 0) || (x < 0 && timeData[i - 1] >= 0))) {
+      zeroCrossings += 1;
+    }
+  }
+  const rms = Math.sqrt(energy / n);
+  const zcr = zeroCrossings / n;
+  if (rms < 0.008) return { voiced: false, pitchHz: 0, clarity: 0, rms, zcr };
+
+  const minLag = Math.max(2, Math.floor(sampleRate / 340));
+  const maxLag = Math.min(Math.floor(sampleRate / 75), Math.floor(n / 2));
+  const lagStep = sampleRate <= 24000 ? 1 : 2;
+  const sampleStep = sampleRate <= 24000 ? 2 : 4;
+
+  const lagCount = Math.floor((maxLag - minLag) / lagStep) + 1;
+  const corrs = new Float32Array(lagCount);
+  let maxCorr = 0;
+  let maxIdx = -1;
+
+  for (let idx = 0, lag = minLag; lag <= maxLag; lag += lagStep, idx++) {
+    let sum = 0;
+    let normA = 0;
+    let normB = 0;
+    const limit = n - lag;
+    for (let i = 0; i < limit; i += sampleStep) {
+      const x = timeData[i];
+      const y = timeData[i + lag];
+      sum += x * y;
+      normA += x * x;
+      normB += y * y;
+    }
+    const denom = Math.sqrt(normA * normB);
+    const corr = denom > 1e-8 ? sum / denom : 0;
+    corrs[idx] = corr;
+    if (corr > maxCorr) {
+      maxCorr = corr;
+      maxIdx = idx;
+    }
+  }
+
+  if (maxCorr < 0.52 || maxIdx < 0) {
+    return { voiced: false, pitchHz: 0, clarity: maxCorr, rms, zcr };
+  }
+
+  let chosenIdx = maxIdx;
+  const peakFloor = maxCorr * 0.9;
+  for (let idx = 1; idx < lagCount - 1; idx++) {
+    if (corrs[idx] >= peakFloor && corrs[idx] >= corrs[idx - 1] && corrs[idx] >= corrs[idx + 1]) {
+      chosenIdx = idx;
+      break;
+    }
+  }
+
+  const chosenLag = minLag + chosenIdx * lagStep;
+  const voiced = corrs[chosenIdx] >= 0.52 && zcr <= 0.25;
+  return {
+    voiced,
+    pitchHz: chosenLag > 0 ? sampleRate / chosenLag : 0,
+    clarity: corrs[chosenIdx],
+    rms,
+    zcr
+  };
+}
+
+// 8-band vocal envelope (140Hz-3400Hz) + full-band vocalRatio vs >3600Hz hiss/claps
+function extractVocalFeatures(freqData, sampleRate, fftSize) {
+  const binHz = sampleRate / fftSize;
+  const edges = [140, 280, 460, 700, 1020, 1450, 2000, 2650, 3400];
+  const bands = new Float32Array(edges.length - 1);
+  let vocalPowerSum = 0;
+  let totalPowerSum = 0;
+  let logPowerSum = 0;
+  let vocalBinCount = 0;
+
+  const minBin = Math.max(1, Math.floor(110 / binHz));
+  const maxBin = Math.min(freqData.length - 1, Math.ceil(6800 / binHz));
+  for (let b = minBin; b <= maxBin; b++) {
+    const db = Number.isFinite(freqData[b]) ? Math.max(-100, freqData[b]) : -100;
+    totalPowerSum += Math.pow(10, db / 10);
+  }
+
+  for (let k = 0; k < bands.length; k++) {
+    const startBin = Math.max(1, Math.floor(edges[k] / binHz));
+    const endBin = Math.min(freqData.length - 1, Math.ceil(edges[k + 1] / binHz));
+    let bandSum = 0;
+    for (let b = startBin; b <= endBin; b++) {
+      const db = Number.isFinite(freqData[b]) ? Math.max(-100, freqData[b]) : -100;
+      const p = Math.pow(10, db / 10);
+      bandSum += p;
+      logPowerSum += Math.log(Math.max(1e-12, p));
+      vocalBinCount += 1;
+    }
+    bands[k] = bandSum;
+    vocalPowerSum += bandSum;
+  }
+
+  let mag = 0;
+  for (let k = 0; k < bands.length; k++) mag += bands[k] * bands[k];
+  mag = Math.sqrt(mag) || 1;
+  for (let k = 0; k < bands.length; k++) bands[k] /= mag;
+
+  const meanVocalPower = vocalBinCount > 0 ? vocalPowerSum / vocalBinCount : 1e-12;
+  const geoMean = vocalBinCount > 0 ? Math.exp(logPowerSum / vocalBinCount) : 1e-12;
+  const spectralFlatness = Math.min(1, geoMean / Math.max(1e-12, meanVocalPower));
+
+  const vocalRatio = totalPowerSum > 1e-12 ? vocalPowerSum / totalPowerSum : 0;
+  const vocalDb = 10 * Math.log10(Math.max(1e-12, meanVocalPower));
+  return { bands, vocalRatio, vocalDb, spectralFlatness };
+}
+
+function buildVoiceSnapshot(frames) {
+  if (!frames || frames.length < 4) return null;
+  const avgBands = new Float32Array(frames[0].bands.length);
+  let pitchSum = 0;
+  let rmsSum = 0;
+  for (const f of frames) {
+    for (let i = 0; i < avgBands.length; i++) avgBands[i] += f.bands[i];
+    pitchSum += f.pitchHz;
+    rmsSum += f.rms;
+  }
+  for (let i = 0; i < avgBands.length; i++) avgBands[i] /= frames.length;
+  return {
+    bands: avgBands,
+    pitchHz: pitchSum / frames.length,
+    rms: rmsSum / frames.length,
+    count: frames.length
+  };
+}
+
+// Balanced silence trim: removes dead TTS lead/tail while keeping natural 16ms/28ms breath cushion
+function trimAudioBufferSilence(ctx, buffer, threshold = 0.004) {
   if (!ctx || !buffer || buffer.length < 256) return buffer;
   const ch0 = buffer.getChannelData(0);
   const sr = buffer.sampleRate;
-  const leadPad = Math.floor(sr * 0.012);
-  const tailPad = Math.floor(sr * 0.018);
+  const leadPad = Math.floor(sr * 0.016);
+  const tailPad = Math.floor(sr * 0.028);
   let start = 0;
-  while (start < ch0.length && Math.abs(ch0[start]) < threshold) start++;
+  while (start < ch0.length && Math.abs(ch0[start]) < threshold) start += 4;
   let end = ch0.length - 1;
-  while (end > start && Math.abs(ch0[end]) < threshold) end--;
+  while (end > start && Math.abs(ch0[end]) < threshold) end -= 4;
   if (end <= start) return buffer;
   const sIdx = Math.max(0, start - leadPad);
   const eIdx = Math.min(ch0.length, end + tailPad);
@@ -68,6 +302,17 @@ function trimAudioBufferSilence(ctx, buffer, threshold = 0.005) {
     out.getChannelData(c).set(buffer.getChannelData(c).subarray(sIdx, eIdx));
   }
   return out;
+}
+
+function computeTailEndIndex(chunks, lastActiveIdx, sampleRate, tailPadMs) {
+  const needSamples = Math.floor((sampleRate * tailPadMs) / 1000);
+  let added = 0;
+  let endIdx = Math.min(chunks.length, Math.max(1, lastActiveIdx));
+  while (endIdx < chunks.length && added < needSamples) {
+    added += chunks[endIdx].length;
+    endIdx += 1;
+  }
+  return endIdx;
 }
 
 export function useLiveMode({
@@ -92,22 +337,48 @@ export function useLiveMode({
   const isAITalkingRef = useRef(false);
   const isProcessingTurnRef = useRef(false);
   const liveLangModeRef = useRef('auto');
+
+  // Playback audio state
   const currentAudioSourceRef = useRef(null);
   const currentBlobUrlRef = useRef(null);
   const activeAudioSourcesRef = useRef([]);
+  const currentTurnGainRef = useRef(null);
+  const currentTurnGainSessionRef = useRef(0);
+  const isDuckedRef = useRef(false);
+  const aiPlaybackRmsRef = useRef(0);
   const liveTurnAbortCtrlRef = useRef(null);
   const livePlaybackSessionRef = useRef(0);
   const liveAnalyserNodeRef = useRef(null);
   const livePulseRafIdRef = useRef(null);
-  const liveNoiseFloorRef = useRef(0.006);
+  const playbackAudioCtxRef = useRef(null);
+  const keepAliveOscRef = useRef(null);
+  const keepAliveGainRef = useRef(null);
 
+  // Mic capture & hardware bandpass filter chain
   const mediaStreamRef = useRef(null);
   const recorderCtxRef = useRef(null);
   const micSourceNodeRef = useRef(null);
+  const highpassNodeRef = useRef(null);
+  const lowpassNodeRef = useRef(null);
+  const micAnalyserNodeRef = useRef(null);
   const processorNodeRef = useRef(null);
   const silentGainNodeRef = useRef(null);
+  const workletUrlRef = useRef(null);
+  const vadLoopTimerRef = useRef(null);
+  const lastVadTickAtRef = useRef(0);
+  const micTimeDataRef = useRef(null);
+  const micFreqDataRef = useRef(null);
+
+  // Adaptive mean-bin noise floor & Primary User Voice Profile
+  const noiseFloorDbRef = useRef(-68);
+  const calibrationFramesRef = useRef(0);
+  const userVoiceProfileRef = useRef(null);
+  const manualOverrideBoostRef = useRef(false);
+  const pendingVoiceFramesRef = useRef([]);
+  const onsetMsRef = useRef(0);
 
   const preSpeechBufferRef = useRef([]);
+  const preSpeechSamplesRef = useRef(0);
   const pcmChunksRef = useRef([]);
   const speechStartedRef = useRef(false);
   const lastSpeechTimeRef = useRef(0);
@@ -119,13 +390,9 @@ export function useLiveMode({
   const aiSpeechStartedAtRef = useRef(0);
   const lastAIEndAtRef = useRef(0);
 
-  const playbackAudioCtxRef = useRef(null);
-  const keepAliveOscRef = useRef(null);
-  const keepAliveGainRef = useRef(null);
-
+  // Sticky session language lock
+  const sessionLangRef = useRef(null);
   const lastLiveTurnLangRef = useRef(null);
-  const livePendingLangRef = useRef(null);
-  const livePendingCountRef = useRef(0);
   const tapBlinkTimerRef = useRef(null);
 
   const updateLiveDisplay = useCallback((state, badgeText, transcriptText) => {
@@ -142,9 +409,12 @@ export function useLiveMode({
   }, []);
 
   const getPlaybackAudioContext = useCallback(() => {
-    if (!playbackAudioCtxRef.current) {
+    if (!playbackAudioCtxRef.current || playbackAudioCtxRef.current.state === 'closed') {
       const ctx = createAudioContext();
       if (ctx) playbackAudioCtxRef.current = ctx;
+      liveAnalyserNodeRef.current = null;
+      keepAliveOscRef.current = null;
+      keepAliveGainRef.current = null;
     }
     return playbackAudioCtxRef.current;
   }, []);
@@ -153,7 +423,7 @@ export function useLiveMode({
     try {
       const ctx = getPlaybackAudioContext();
       if (!ctx) return;
-      if (ctx.state === 'suspended') ctx.resume().catch(() => {});
+      if (ctx.state === 'suspended') ctx.resume().catch(() => { });
       if (!keepAliveOscRef.current) {
         const osc = ctx.createOscillator();
         const gain = ctx.createGain();
@@ -164,7 +434,7 @@ export function useLiveMode({
         keepAliveOscRef.current = osc;
         keepAliveGainRef.current = gain;
       }
-    } catch {}
+    } catch { }
   }, [getPlaybackAudioContext]);
 
   const ensureLivePlaybackNodes = useCallback((ctx) => {
@@ -177,17 +447,59 @@ export function useLiveMode({
     return liveAnalyserNodeRef.current;
   }, []);
 
-  // When barge-in is OFF we mute the mic while AI talks (old behaviour).
-  // When barge-in is ON the mic stays open so the user can interrupt like a real call.
+  const getOrCreateTurnGain = useCallback(
+    (ctx, sessionId) => {
+      if (
+        currentTurnGainRef.current &&
+        currentTurnGainRef.current.context === ctx &&
+        currentTurnGainSessionRef.current === sessionId
+      ) {
+        return currentTurnGainRef.current;
+      }
+      const gain = ctx.createGain();
+      gain.gain.value = 1.0;
+      gain.connect(ensureLivePlaybackNodes(ctx));
+      currentTurnGainRef.current = gain;
+      currentTurnGainSessionRef.current = sessionId;
+      isDuckedRef.current = false;
+      return gain;
+    },
+    [ensureLivePlaybackNodes]
+  );
+
+  const setPlaybackDucked = useCallback((ducked) => {
+    const next = Boolean(ducked);
+    if (isDuckedRef.current === next) return;
+    isDuckedRef.current = next;
+
+    const ctx = playbackAudioCtxRef.current;
+    const gainNode = currentTurnGainRef.current;
+    if (ctx && gainNode) {
+      const now = ctx.currentTime;
+      gainNode.gain.cancelScheduledValues(now);
+      gainNode.gain.setValueAtTime(Math.max(0.0001, gainNode.gain.value), now);
+      gainNode.gain.linearRampToValueAtTime(next ? 0.28 : 1.0, now + (next ? 0.055 : 0.1));
+    }
+
+    const player = livePlayerRef.current;
+    if (player) {
+      player.volume = next ? 0.28 : 1.0;
+    }
+  }, []);
+
   const pauseMicForAI = useCallback(() => {
     aiSpeechStartedAtRef.current = Date.now();
+    isProcessingTurnRef.current = false;
     bargeMsRef.current = 0;
+    onsetMsRef.current = 0;
+    pendingVoiceFramesRef.current = [];
     if (BARGE_IN_ENABLED) return;
     if (mediaStreamRef.current) mediaStreamRef.current.getAudioTracks().forEach((t) => (t.enabled = false));
-    if (recorderCtxRef.current?.state === 'running') recorderCtxRef.current.suspend().catch(() => {});
+    if (recorderCtxRef.current?.state === 'running') recorderCtxRef.current.suspend().catch(() => { });
   }, []);
 
   const stopOrbVoicePulse = useCallback(() => {
+    aiPlaybackRmsRef.current = 0;
     if (livePulseRafIdRef.current) {
       cancelAnimationFrame(livePulseRafIdRef.current);
       livePulseRafIdRef.current = null;
@@ -202,8 +514,7 @@ export function useLiveMode({
   const startOrbVoicePulse = useCallback(
     (analyser) => {
       stopOrbVoicePulse();
-      const glow = liveOrbGlowRef.current;
-      if (!analyser || !glow) return;
+      if (!analyser) return;
       const buf = new Uint8Array(analyser.frequencyBinCount);
       const tick = () => {
         if (!isAITalkingRef.current || !isLiveActiveRef.current) {
@@ -216,9 +527,15 @@ export function useLiveMode({
           const v = (buf[i] - 128) / 128;
           sum += v * v;
         }
-        const rms = Math.min(1, Math.sqrt(sum / buf.length) * 3.4);
-        glow.style.transform = `scale(${(1.12 + rms * 0.28).toFixed(3)})`;
-        glow.style.opacity = `${(0.86 + rms * 0.14).toFixed(3)}`;
+        const rawRms = Math.sqrt(sum / buf.length);
+        aiPlaybackRmsRef.current = rawRms;
+
+        const glow = liveOrbGlowRef.current;
+        if (glow) {
+          const scaled = Math.min(1, rawRms * 3.4);
+          glow.style.transform = `scale(${(1.12 + scaled * 0.28).toFixed(3)})`;
+          glow.style.opacity = `${(0.86 + scaled * 0.14).toFixed(3)}`;
+        }
         livePulseRafIdRef.current = requestAnimationFrame(tick);
       };
       livePulseRafIdRef.current = requestAnimationFrame(tick);
@@ -226,119 +543,176 @@ export function useLiveMode({
     [stopOrbVoicePulse]
   );
 
-  const stopAudioPlayback = useCallback(() => {
-    livePlaybackSessionRef.current += 1;
-    lastAIEndAtRef.current = Date.now();
-    stopOrbVoicePulse();
-    if (activeAudioSourcesRef.current.length) {
-      for (const src of activeAudioSourcesRef.current) {
-        try {
-          src.onended = null;
-          src.stop();
-          src.disconnect();
-        } catch {}
-      }
-      activeAudioSourcesRef.current = [];
-    }
-    try {
-      currentAudioSourceRef.current?.stop();
-    } catch {}
-    currentAudioSourceRef.current = null;
+  const stopAudioPlayback = useCallback(
+    (fadeSec = 0) => {
+      livePlaybackSessionRef.current += 1;
+      lastAIEndAtRef.current = Date.now();
+      isDuckedRef.current = false;
+      aiPlaybackRmsRef.current = 0;
+      stopOrbVoicePulse();
 
-    const player = livePlayerRef.current;
-    if (player) {
-      player.pause();
-      player.currentTime = 0;
-      player.onended = null;
-      player.onerror = null;
+      const dyingGain = currentTurnGainRef.current;
+      const dyingSources = activeAudioSourcesRef.current;
+      currentTurnGainRef.current = null;
+      currentTurnGainSessionRef.current = 0;
+      activeAudioSourcesRef.current = [];
+
+      const ctx = playbackAudioCtxRef.current;
+      if (fadeSec > 0 && ctx && dyingGain && dyingSources.length > 0) {
+        try {
+          const now = ctx.currentTime;
+          dyingGain.gain.cancelScheduledValues(now);
+          dyingGain.gain.setValueAtTime(Math.max(0.0001, dyingGain.gain.value), now);
+          dyingGain.gain.linearRampToValueAtTime(0.0001, now + fadeSec);
+        } catch { }
+        setTimeout(() => {
+          for (const src of dyingSources) {
+            try {
+              src.onended = null;
+              src.stop();
+              src.disconnect();
+            } catch { }
+          }
+          try {
+            dyingGain.disconnect();
+          } catch { }
+        }, Math.ceil(fadeSec * 1000) + 12);
+      } else {
+        for (const src of dyingSources) {
+          try {
+            src.onended = null;
+            src.stop();
+            src.disconnect();
+          } catch { }
+        }
+        if (dyingGain) {
+          try {
+            dyingGain.disconnect();
+          } catch { }
+        }
+      }
+
+      try {
+        currentAudioSourceRef.current?.stop();
+      } catch { }
+      currentAudioSourceRef.current = null;
+
+      const player = livePlayerRef.current;
+      if (player) {
+        player.pause();
+        player.currentTime = 0;
+        player.volume = 1.0;
+        player.onended = null;
+        player.onerror = null;
+      }
+      if (currentBlobUrlRef.current) {
+        URL.revokeObjectURL(currentBlobUrlRef.current);
+        currentBlobUrlRef.current = null;
+      }
+      if ('speechSynthesis' in window) window.speechSynthesis.cancel();
+      isAITalkingRef.current = false;
+    },
+    [stopOrbVoicePulse]
+  );
+
+  const confirmPrimaryUserProfile = useCallback((snapshot) => {
+    if (!snapshot || snapshot.count < 4) return;
+    if (!userVoiceProfileRef.current) {
+      userVoiceProfileRef.current = {
+        bands: new Float32Array(snapshot.bands),
+        pitchHz: snapshot.pitchHz,
+        loudnessRms: snapshot.rms,
+        turns: 1
+      };
+      manualOverrideBoostRef.current = false;
+      return;
     }
-    if (currentBlobUrlRef.current) {
-      URL.revokeObjectURL(currentBlobUrlRef.current);
-      currentBlobUrlRef.current = null;
+
+    const alpha = manualOverrideBoostRef.current ? 0.35 : 0.16;
+    manualOverrideBoostRef.current = false;
+    const p = userVoiceProfileRef.current;
+    for (let i = 0; i < p.bands.length; i++) {
+      p.bands[i] = p.bands[i] * (1 - alpha) + snapshot.bands[i] * alpha;
     }
-    if ('speechSynthesis' in window) window.speechSynthesis.cancel();
-    isAITalkingRef.current = false;
-  }, [stopOrbVoicePulse]);
+    p.pitchHz = p.pitchHz * (1 - alpha) + snapshot.pitchHz * alpha;
+    p.loudnessRms = p.loudnessRms * (1 - alpha) + snapshot.rms * alpha;
+    p.turns += 1;
+  }, []);
 
   const resolveLiveTurnLanguage = useCallback(
     (transcript, sttMeta = null) => {
-      const activeLang = lastLiveTurnLangRef.current || currentLanguageRef.current || 'en';
       if (liveLangModeRef.current === 'te' || liveLangModeRef.current === 'en') {
-        livePendingLangRef.current = null;
-        livePendingCountRef.current = 0;
-        return liveLangModeRef.current;
+        sessionLangRef.current = liveLangModeRef.current;
+        return { lang: liveLangModeRef.current, locked: true };
       }
 
-      const sig = analyzeLanguageSignal(transcript, true, sttMeta, activeLang, liveLangModeRef.current);
-      const acCode = String(sttMeta?.languageCode || '')
-        .toLowerCase()
-        .split('-')[0]
-        .replace(/^od$/, 'or');
-      const acProb = Number(sttMeta?.languageProbability || 0);
-      const wordCount = transcript.trim().split(/\s+/).length;
+      const currentLocked = sessionLangRef.current;
+      const sig = analyzeLanguageSignal(transcript, true, sttMeta, currentLocked, liveLangModeRef.current);
+
+      if (sig.strength === 'explicit') {
+        sessionLangRef.current = sig.lang;
+        return { lang: sig.lang, locked: true };
+      }
+
+      if (currentLocked) {
+        return { lang: currentLocked, locked: true };
+      }
 
       if (
-        sig.strength !== 'explicit' &&
-        sig.strength !== 'neutral' &&
-        sig.strength !== 'weak_noise' &&
-        sig.lang !== activeLang &&
-        ((acCode === sig.lang && acProb >= 0.7 && wordCount >= 2) || (sig.strength === 'moderate' && wordCount >= 4))
+        sig.isBackchannel ||
+        sig.strength === 'neutral' ||
+        sig.strength === 'weak' ||
+        sig.strength === 'weak_noise'
       ) {
-        livePendingLangRef.current = null;
-        livePendingCountRef.current = 0;
-        return sig.lang;
+        return { lang: currentLanguageRef.current || 'en', locked: false };
       }
-      if (sig.strength === 'explicit') {
-        livePendingLangRef.current = null;
-        livePendingCountRef.current = 0;
-        return sig.lang;
-      }
-      if (sig.strength === 'neutral' || sig.strength === 'weak_noise') {
-        livePendingLangRef.current = null;
-        livePendingCountRef.current = 0;
-        return activeLang;
-      }
-      if (sig.lang === activeLang) {
-        livePendingLangRef.current = null;
-        livePendingCountRef.current = 0;
-        return activeLang;
-      }
-      if (sig.strength === 'strong' || (!lastLiveTurnLangRef.current && sig.strength === 'moderate')) {
-        livePendingLangRef.current = null;
-        livePendingCountRef.current = 0;
-        return sig.lang;
-      }
-      if (sig.strength === 'moderate') {
-        if (livePendingLangRef.current === sig.lang) {
-          livePendingCountRef.current += 1;
-        } else {
-          livePendingLangRef.current = sig.lang;
-          livePendingCountRef.current = 1;
-        }
-        if (livePendingCountRef.current >= 2) {
-          livePendingLangRef.current = null;
-          livePendingCountRef.current = 0;
-          return sig.lang;
-        }
-        return activeLang;
-      }
-      livePendingLangRef.current = null;
-      livePendingCountRef.current = 0;
-      return activeLang;
+
+      sessionLangRef.current = sig.lang;
+      return { lang: sig.lang, locked: true };
     },
     [currentLanguageRef]
   );
 
-  // Forward declarations via refs to break circular async callback dependencies cleanly
   const startContinuousListeningRef = useRef(null);
 
-  const scheduleListenRestart = useCallback((delay = RESTART_LISTEN_DELAY_MS) => {
-    lastAIEndAtRef.current = Date.now();
-    if (!isLiveActiveRef.current) return;
-    setTimeout(() => {
-      if (isLiveActiveRef.current && !isAITalkingRef.current) startContinuousListeningRef.current?.();
-    }, delay);
-  }, []);
+  const resumeIdleListening = useCallback(() => {
+    if (!isLiveActiveRef.current || isAITalkingRef.current) return;
+    isProcessingTurnRef.current = false;
+    if (speechStartedRef.current) return;
+
+    const micAlive =
+      recorderCtxRef.current &&
+      recorderCtxRef.current.state !== 'closed' &&
+      mediaStreamRef.current &&
+      mediaStreamRef.current.getTracks().some((t) => t.readyState === 'live');
+
+    if (micAlive && vadLoopTimerRef.current) {
+      mediaStreamRef.current.getAudioTracks().forEach((t) => (t.enabled = true));
+      if (recorderCtxRef.current.state === 'suspended') {
+        recorderCtxRef.current.resume().catch(() => { });
+      }
+      updateLiveDisplay(
+        'listening',
+        'LISTENING',
+        currentLanguageRef.current === 'te' ? TELUGU_LIVE_STATUS_TEXT.listeningIdle : 'Listening...'
+      );
+      return;
+    }
+
+    startContinuousListeningRef.current?.();
+  }, [currentLanguageRef, updateLiveDisplay]);
+
+  const scheduleListenRestart = useCallback(
+    (delay = RESTART_LISTEN_DELAY_MS) => {
+      lastAIEndAtRef.current = Date.now();
+      isProcessingTurnRef.current = false;
+      if (!isLiveActiveRef.current) return;
+      setTimeout(() => {
+        if (isLiveActiveRef.current && !isAITalkingRef.current) resumeIdleListening();
+      }, delay);
+    },
+    [resumeIdleListening]
+  );
 
   const fallbackBrowserSpeech = useCallback(
     (text, lang = currentLanguageRef.current) => {
@@ -369,11 +743,13 @@ export function useLiveMode({
             ko: 'ko-KR',
             zh: 'zh-CN'
           };
-          const u = new SpeechSynthesisUtterance(text);
+          const steadyText = normalizeForSteadyProsody(text);
+          const u = new SpeechSynthesisUtterance(steadyText);
           u.lang = localeMap[lang] || 'en-IN';
+          u.rate = 1.0;
           isAITalkingRef.current = true;
           pauseMicForAI();
-          updateLiveDisplay('speaking', 'SPEAKING', `"${text}"`);
+          updateLiveDisplay('speaking', 'SPEAKING', `"${steadyText}"`);
           u.onend = u.onerror = done;
           window.speechSynthesis.speak(u);
         } else {
@@ -394,7 +770,9 @@ export function useLiveMode({
 
       const player = livePlayerRef.current;
       for (const item of items) {
-        if (mySession !== livePlaybackSessionRef.current || !isLiveActiveRef.current || (signal && signal.aborted)) return;
+        if (mySession !== livePlaybackSessionRef.current || !isLiveActiveRef.current || (signal && signal.aborted)) {
+          return;
+        }
         await new Promise(async (resolve) => {
           let done = false;
           const finish = () => {
@@ -411,6 +789,8 @@ export function useLiveMode({
               finish();
               return;
             }
+            player.volume = isDuckedRef.current ? 0.28 : 1.0;
+            player.playbackRate = 1.0;
             currentBlobUrlRef.current = URL.createObjectURL(
               new Blob([item.arrayBuffer], { type: item.mimeType || 'audio/mpeg' })
             );
@@ -443,9 +823,9 @@ export function useLiveMode({
       isAITalkingRef.current = true;
       pauseMicForAI();
       updateLiveDisplay('speaking', 'SPEAKING', `"${displayText}"`);
-      if (ctx.state === 'suspended') await ctx.resume().catch(() => {});
+      if (ctx.state === 'suspended') await ctx.resume().catch(() => { });
 
-      const destNode = ensureLivePlaybackNodes(ctx);
+      const turnGain = getOrCreateTurnGain(ctx, mySession);
       startOrbVoicePulse(liveAnalyserNodeRef.current);
 
       const decodedPromises = chunkPromises.map((p, idx) =>
@@ -483,8 +863,10 @@ export function useLiveMode({
 
         const src = ctx.createBufferSource();
         src.buffer = decoded;
-        src.connect(destNode);
-        const startAt = Math.max(ctx.currentTime + 0.008, nextScheduleTime - 0.008);
+        src.playbackRate.value = 1.0;
+        src.connect(turnGain);
+        // Clean sequential scheduling (no negative overlap rushing between sentences)
+        const startAt = Math.max(ctx.currentTime + 0.008, nextScheduleTime);
         src.start(startAt);
         nextScheduleTime = startAt + decoded.duration;
         activeAudioSourcesRef.current.push(src);
@@ -499,9 +881,11 @@ export function useLiveMode({
 
       await new Promise((resolve) => {
         let settled = false;
+        let safetyTimer = null;
         const finish = () => {
           if (settled) return;
           settled = true;
+          if (safetyTimer) clearTimeout(safetyTimer);
           if (mySession === livePlaybackSessionRef.current) {
             stopOrbVoicePulse();
             activeAudioSourcesRef.current = [];
@@ -512,15 +896,14 @@ export function useLiveMode({
         };
         lastSource.onended = finish;
         const remainMs = Math.max(150, Math.ceil((nextScheduleTime - ctx.currentTime) * 1000) + 150);
-        setTimeout(finish, remainMs);
+        safetyTimer = setTimeout(finish, remainMs);
       });
       return true;
     },
     [
-      ensureLivePlaybackNodes,
+      getOrCreateTurnGain,
       getPlaybackAudioContext,
       pauseMicForAI,
-      playAudioBuffersSequentialWithElement,
       scheduleListenRestart,
       startOrbVoicePulse,
       stopAudioPlayback,
@@ -532,23 +915,33 @@ export function useLiveMode({
   const speakAIResponse = useCallback(
     async (text, signal = null, hintLang = null) => {
       if (!isLiveActiveRef.current) return;
-      const cleanText = sanitizeForSpeech(text);
+      const cleanText = normalizeForSteadyProsody(text);
       if (!cleanText) {
-        startContinuousListeningRef.current?.();
+        resumeIdleListening();
         return;
       }
 
-      const baseLang = hintLang || lastLiveTurnLangRef.current || currentLanguageRef.current || 'en';
+      const baseLang = hintLang || sessionLangRef.current || currentLanguageRef.current || 'en';
       const voice = resolveTtsVoice(cleanText, baseLang);
       const resolvedLang = voice.lang;
-      const chunks = splitSpeechChunks(cleanText);
+      const chunks = splitSpeechChunks(cleanText).map((ch) => normalizeForSteadyProsody(ch)).filter(Boolean);
+      if (chunks.length === 0) {
+        resumeIdleListening();
+        return;
+      }
       const ttsT0 = performance.now();
-      const chunkPromises = chunks.map((ch) =>
-        fetchTtsChunkAudio(ch, voice.targetLang, voice.speaker, voice.useEl, signal, voice.model)
+
+      const firstPromise = fetchTtsChunkAudio(
+        chunks[0],
+        voice.targetLang,
+        voice.speaker,
+        voice.useEl,
+        signal,
+        voice.model
       );
 
       try {
-        const firstAudio = await chunkPromises[0];
+        const firstAudio = await firstPromise;
         console.log(
           `[Live] TTS chunk-1 (${firstAudio?.provider || 'none'}, lang=${resolvedLang}, ${chunks.length} chunks): ${(
             performance.now() - ttsT0
@@ -560,6 +953,15 @@ export function useLiveMode({
           await fallbackBrowserSpeech(cleanText, resolvedLang);
           return;
         }
+
+        const chunkPromises = [
+          Promise.resolve(firstAudio),
+          ...chunks
+            .slice(1)
+            .map((ch) =>
+              fetchTtsChunkAudio(ch, voice.targetLang, voice.speaker, voice.useEl, signal, voice.model)
+            )
+        ];
 
         const playedViaWebAudio = await playPipelinedChunksWebAudio(chunkPromises, firstAudio, cleanText, signal);
         if (!playedViaWebAudio && !(signal && signal.aborted) && isLiveActiveRef.current) {
@@ -582,27 +984,63 @@ export function useLiveMode({
       currentLanguageRef,
       fallbackBrowserSpeech,
       playAudioBuffersSequentialWithElement,
-      playPipelinedChunksWebAudio
+      playPipelinedChunksWebAudio,
+      resumeIdleListening
     ]
   );
 
+  // Streaming speaker: balanced chunk lengths + steady prosody cleanup (fixes slow/fast TTS speed jumps)
   const createLiveSpeaker = useCallback(
-    (signal, hintLang) => {
+    (signal, hintLang, onEarlyMismatch = null) => {
       const ctx = getPlaybackAudioContext();
       stopAudioPlayback();
       const mySession = livePlaybackSessionRef.current;
+
       let buf = '';
       let count = 0;
+      let emittedCount = 0;
       let cancelled = false;
+      let mismatched = false;
       let began = false;
       const spoken = new Set();
+
       let nextTime = 0;
       let lastSource = null;
       let scheduled = 0;
-      const fetchedItems = [];
-      let chain = Promise.resolve();
+      const fetchedByIndex = [];
+
+      const queue = [];
+      let inFlight = 0;
+      let firstChunkSettled = false;
+      let drainChain = Promise.resolve();
+
       const dead = () =>
-        cancelled || mySession !== livePlaybackSessionRef.current || !isLiveActiveRef.current || (signal && signal.aborted);
+        cancelled ||
+        mismatched ||
+        mySession !== livePlaybackSessionRef.current ||
+        !isLiveActiveRef.current ||
+        (signal && signal.aborted);
+
+      const flushQueuedPromises = () => {
+        for (const item of queue) {
+          if (!item.started) {
+            item.started = true;
+            item.resolveFetch(Promise.resolve(null));
+          }
+        }
+      };
+
+      const onSignalAbort = () => {
+        cancelled = true;
+        flushQueuedPromises();
+      };
+      if (signal) {
+        if (signal.aborted) onSignalAbort();
+        else signal.addEventListener('abort', onSignalAbort, { once: true });
+      }
+      const detachAbort = () => {
+        if (signal) signal.removeEventListener('abort', onSignalAbort);
+      };
 
       function begin() {
         if (began) return;
@@ -610,42 +1048,100 @@ export function useLiveMode({
         isAITalkingRef.current = true;
         pauseMicForAI();
         updateLiveDisplay('speaking', 'SPEAKING', '');
-        startOrbVoicePulse(ensureLivePlaybackNodes(ctx));
-        nextTime = ctx.currentTime + 0.02;
+        getOrCreateTurnGain(ctx, mySession);
+        startOrbVoicePulse(liveAnalyserNodeRef.current);
+        nextTime = ctx.currentTime + 0.014;
       }
 
-      function emit(seg) {
-        const clean = sanitizeForSpeech(seg);
+      function pumpFetches() {
+        if (dead()) {
+          flushQueuedPromises();
+          return;
+        }
+        const limit = firstChunkSettled ? MAX_TTS_PREFETCH : 1;
+        for (const item of queue) {
+          if (inFlight >= limit) break;
+          if (item.started) continue;
+          item.started = true;
+          inFlight += 1;
+
+          const p = fetchTtsChunkAudio(
+            item.clean,
+            item.voice.targetLang,
+            item.voice.speaker,
+            item.voice.useEl,
+            signal,
+            item.voice.model
+          )
+            .then(async (audio) => {
+              if (!audio || !audio.arrayBuffer || dead()) return null;
+              fetchedByIndex[item.idx] = audio;
+              if (!ctx) return { item: audio, decoded: null };
+              try {
+                const rawDecoded = await ctx.decodeAudioData(audio.arrayBuffer.slice(0));
+                const decoded = trimAudioBufferSilence(ctx, rawDecoded);
+                return { item: audio, decoded };
+              } catch {
+                return { item: audio, decoded: null };
+              }
+            })
+            .catch(() => null)
+            .finally(() => {
+              inFlight = Math.max(0, inFlight - 1);
+              if (!firstChunkSettled) firstChunkSettled = true;
+              pumpFetches();
+            });
+
+          item.resolveFetch(p);
+        }
+      }
+
+      function emit(seg, isFinalFlush = false) {
+        const clean = normalizeForSteadyProsody(seg);
         if (!clean || dead()) return;
         const spokenKey = clean.toLowerCase().replace(/\s+/g, ' ');
         if (spoken.has(spokenKey)) return;
-        spoken.add(spokenKey);
-        const v = resolveTtsVoice(clean, hintLang);
-        // Fetch & decode run in parallel immediately so chunk N+1 is ready before chunk N finishes
-        const decodedPromise = fetchTtsChunkAudio(clean, v.targetLang, v.speaker, v.useEl, signal, v.model)
-          .then(async (item) => {
-            if (!item || !item.arrayBuffer || dead()) return null;
-            fetchedItems.push(item);
-            if (!ctx) return { item, decoded: null };
-            try {
-              const rawDecoded = await ctx.decodeAudioData(item.arrayBuffer.slice(0));
-              const decoded = trimAudioBufferSilence(ctx, rawDecoded);
-              return { item, decoded };
-            } catch {
-              return { item, decoded: null };
-            }
-          })
-          .catch(() => null);
 
-        chain = chain.then(async () => {
-          const entry = await decodedPromise;
+        if (onEarlyMismatch && emittedCount === 0) {
+          const latinWords = (clean.match(/[a-zA-Z]+/g) || []).length;
+          const substantive = isFinalFlush || clean.length >= 28 || latinWords >= 5;
+          if (substantive && isLiveReplyLanguageMismatch(clean, hintLang)) {
+            mismatched = true;
+            cancelled = true;
+            flushQueuedPromises();
+            onEarlyMismatch();
+            return;
+          }
+        }
+
+        const chunkIdx = emittedCount;
+        emittedCount += 1;
+        spoken.add(spokenKey);
+        const voice = resolveTtsVoice(clean, hintLang);
+
+        let resolveFetch;
+        const fetchReady = new Promise((res) => {
+          resolveFetch = res;
+        });
+
+        queue.push({ idx: chunkIdx, clean, voice, started: false, resolveFetch });
+        pumpFetches();
+
+        drainChain = drainChain.then(async () => {
+          if (dead()) return;
+          const resultPromise = await fetchReady;
+          const entry = await resultPromise;
           if (!entry || !entry.decoded || dead()) return;
-          if (ctx.state === 'suspended') await ctx.resume().catch(() => {});
+          if (ctx.state === 'suspended') await ctx.resume().catch(() => { });
           begin();
+
+          const turnGain = getOrCreateTurnGain(ctx, mySession);
           const src = ctx.createBufferSource();
           src.buffer = entry.decoded;
-          src.connect(ensureLivePlaybackNodes(ctx));
-          const startAt = Math.max(ctx.currentTime + 0.008, nextTime - 0.008);
+          src.playbackRate.value = 1.0;
+          src.connect(turnGain);
+          // Clean sequential scheduling keeps natural rhythm between sentences without rushing
+          const startAt = Math.max(ctx.currentTime + 0.008, nextTime);
           src.start(startAt);
           nextTime = startAt + entry.decoded.duration;
           activeAudioSourcesRef.current.push(src);
@@ -654,10 +1150,10 @@ export function useLiveMode({
         });
       }
 
-      // Split on complete sentences so Telugu prosody stays whole (no mid-phrase stretched words or gaps)
+      // Balanced chunk windows: prevents tiny 2-word slow-drag chunks & oversized fast-rushed chunks
       function drain(final) {
-        while (true) {
-          const minSent = count === 0 ? 16 : 36;
+        while (!dead()) {
+          const minSent = count === 0 ? 24 : 38;
           const re = /[.!?\u0964]+["')\]]*(?=\s)/g;
           let m;
           let cut = -1;
@@ -668,30 +1164,30 @@ export function useLiveMode({
               break;
             }
           }
-          const minClause = count === 0 ? 72 : 130;
+          const minClause = count === 0 ? 52 : 105;
           if (cut < 0 && !final && buf.length >= minClause) {
             const clauseRe = /[,;\u2014\u2013]+(?=\s)/g;
             let cm;
             while ((cm = clauseRe.exec(buf))) {
               const cEnd = cm.index + cm[0].length;
-              if (cEnd >= 32) {
+              if (cEnd >= (count === 0 ? 28 : 38)) {
                 cut = cEnd;
                 break;
               }
             }
           }
-          const maxBeforeSpace = count === 0 ? 85 : 145;
+          const maxBeforeSpace = count === 0 ? 78 : 130;
           if (cut < 0 && !final && buf.length >= maxBeforeSpace) {
             const sp = buf.lastIndexOf(' ', maxBeforeSpace);
-            if (sp >= (count === 0 ? 36 : 70)) cut = sp;
+            if (sp >= (count === 0 ? 36 : 64)) cut = sp;
           }
           if (cut < 0) break;
-          emit(buf.slice(0, cut));
+          emit(buf.slice(0, cut), false);
           buf = buf.slice(cut).replace(/^\s+/, '');
           count++;
         }
-        if (final && buf.trim()) {
-          emit(buf);
+        if (final && !dead() && buf.trim()) {
+          emit(buf, true);
           buf = '';
           count++;
         }
@@ -699,6 +1195,7 @@ export function useLiveMode({
 
       return {
         push(d) {
+          if (dead()) return;
           buf += d;
           drain(false);
         },
@@ -707,24 +1204,37 @@ export function useLiveMode({
         },
         cancel() {
           cancelled = true;
+          flushQueuedPromises();
+          detachAbort();
+        },
+        didMismatch() {
+          return mismatched;
+        },
+        hasStartedPlayback() {
+          return began;
         },
         async finish(fullText) {
-          await chain;
+          await drainChain;
+          detachAbort();
           if (dead()) return;
           if (!scheduled || !lastSource) {
-            if (fetchedItems.length > 0) {
-              await playAudioBuffersSequentialWithElement(fetchedItems, sanitizeForSpeech(fullText), signal);
+            const orderedItems = fetchedByIndex.filter(Boolean);
+            const cleanFull = normalizeForSteadyProsody(fullText);
+            if (orderedItems.length > 0) {
+              await playAudioBuffersSequentialWithElement(orderedItems, cleanFull, signal);
               return;
             }
             stopAudioPlayback();
-            await fallbackBrowserSpeech(sanitizeForSpeech(fullText), hintLang);
+            await fallbackBrowserSpeech(cleanFull, hintLang);
             return;
           }
           await new Promise((resolve) => {
             let settled = false;
+            let safetyTimer = null;
             const done = () => {
               if (settled) return;
               settled = true;
+              if (safetyTimer) clearTimeout(safetyTimer);
               if (mySession === livePlaybackSessionRef.current) {
                 stopOrbVoicePulse();
                 activeAudioSourcesRef.current = [];
@@ -734,14 +1244,15 @@ export function useLiveMode({
               resolve();
             };
             lastSource.onended = done;
-            setTimeout(done, Math.max(150, Math.ceil((nextTime - ctx.currentTime) * 1000) + 150));
+            const remainMs = Math.ceil((nextTime - ctx.currentTime) * 1000);
+            safetyTimer = setTimeout(done, remainMs <= 0 ? 30 : remainMs + 120);
           });
         }
       };
     },
     [
-      ensureLivePlaybackNodes,
       fallbackBrowserSpeech,
+      getOrCreateTurnGain,
       getPlaybackAudioContext,
       pauseMicForAI,
       playAudioBuffersSequentialWithElement,
@@ -756,17 +1267,28 @@ export function useLiveMode({
   const processLiveUserVoice = useCallback(
     async (userVoiceText, signal = null, turnLang = null, prevLang = null, sttMeta = null) => {
       const roundTripT0 = performance.now();
-      const previousTurnLang = prevLang || lastLiveTurnLangRef.current || currentLanguageRef.current || 'en';
-      const resolvedTurnLang = turnLang || resolveLiveTurnLanguage(userVoiceText, sttMeta);
+      const previousTurnLang = prevLang || sessionLangRef.current || currentLanguageRef.current || 'en';
+      const resolvedTurnLang = turnLang || resolveLiveTurnLanguage(userVoiceText, sttMeta).lang;
       currentLanguageRef.current = resolvedTurnLang;
-      lastLiveTurnLangRef.current = resolvedTurnLang;
+      lastLiveTurnLangRef.current = sessionLangRef.current;
 
       updateLiveDisplay('thinking', 'THINKING', `"${userVoiceText}"`);
-      conversationHistoryRef.current.push({ role: 'user', content: userVoiceText });
+
+      const userHistoryEntry = { role: 'user', content: userVoiceText };
+      conversationHistoryRef.current.push(userHistoryEntry);
       appendUserMessage(userVoiceText);
 
-      const targetLangName = LANG_NAME_MAP[resolvedTurnLang] || 'the user language';
+      let assistantCommitted = false;
+      const rollbackUserHistoryIfAborted = () => {
+        if (!assistantCommitted) {
+          const hist = conversationHistoryRef.current;
+          if (hist.length > 0 && hist[hist.length - 1] === userHistoryEntry) {
+            hist.pop();
+          }
+        }
+      };
 
+      const targetLangName = LANG_NAME_MAP[resolvedTurnLang] || 'the user language';
       const turnHistory =
         resolvedTurnLang !== previousTurnLang
           ? conversationHistoryRef.current.slice(-1)
@@ -776,7 +1298,14 @@ export function useLiveMode({
         const llmT0 = performance.now();
         const primaryLiveModel = resolvedTurnLang === 'en' ? 'openai/gpt-oss-20b' : 'openai/gpt-oss-120b';
         const primaryLiveEffort = 'low';
-        const speaker = createLiveSpeaker(signal, resolvedTurnLang);
+
+        const streamAbortCtrl = new AbortController();
+        const unlinkStream = linkAbortSignal(signal, streamAbortCtrl);
+
+        let activeSpeaker = createLiveSpeaker(streamAbortCtrl.signal, resolvedTurnLang, () => {
+          streamAbortCtrl.abort();
+        });
+
         let aiText = '';
         let firstTokenLogged = false;
         try {
@@ -786,7 +1315,7 @@ export function useLiveMode({
             340,
             '',
             turnHistory,
-            signal,
+            streamAbortCtrl.signal,
             resolvedTurnLang,
             previousTurnLang,
             sttMeta,
@@ -795,17 +1324,68 @@ export function useLiveMode({
                 firstTokenLogged = true;
                 console.log(`[Live] LLM first token (${primaryLiveModel}): ${(performance.now() - llmT0).toFixed(0)}ms`);
               }
-              speaker.push(d);
+              activeSpeaker.push(d);
             }
           );
         } catch (e) {
-          if (e?.name === 'AbortError') throw e;
+          if (signal?.aborted) throw e;
+          if (!activeSpeaker.didMismatch() && e?.name === 'AbortError') throw e;
           aiText = '';
+        } finally {
+          unlinkStream();
         }
+
         aiText = cleanTeluguOutput(aiText, 'live');
-        const streamed = Boolean(aiText);
-        if (streamed) speaker.end();
-        else speaker.cancel();
+        let streamed = Boolean(aiText) && !activeSpeaker.didMismatch();
+        if (streamed) {
+          activeSpeaker.end();
+        } else {
+          activeSpeaker.cancel();
+          if (activeSpeaker.hasStartedPlayback()) {
+            stopAudioPlayback(BARGE_IN_FADE_SEC);
+          }
+        }
+
+        if (activeSpeaker.didMismatch()) {
+          streamed = false;
+          aiText = '';
+          stopAudioPlayback();
+        }
+
+        if (!streamed && activeSpeaker.didMismatch() && !(signal && signal.aborted)) {
+          const retryPrompt = `CRITICAL: Reply ONLY in ${targetLangName} (${getLangDirective(
+            resolvedTurnLang
+          )}). Output 1-2 warm spoken sentences with zero markdown.`;
+          const retrySpeaker = createLiveSpeaker(signal, resolvedTurnLang, null);
+          try {
+            const retried = await streamLiveChatModel(
+              'openai/gpt-oss-120b',
+              'low',
+              360,
+              retryPrompt,
+              [{ role: 'user', content: userVoiceText }],
+              signal,
+              resolvedTurnLang,
+              previousTurnLang,
+              sttMeta,
+              (d) => retrySpeaker.push(d)
+            );
+            aiText = cleanTeluguOutput(retried, 'live');
+            if (aiText) {
+              retrySpeaker.end();
+              activeSpeaker = retrySpeaker;
+              streamed = true;
+            } else {
+              retrySpeaker.cancel();
+              if (retrySpeaker.hasStartedPlayback()) stopAudioPlayback(BARGE_IN_FADE_SEC);
+            }
+          } catch (e) {
+            retrySpeaker.cancel();
+            if (retrySpeaker.hasStartedPlayback()) stopAudioPlayback(BARGE_IN_FADE_SEC);
+            if (signal?.aborted || e?.name === 'AbortError') throw e;
+            aiText = '';
+          }
+        }
 
         if (!aiText && !(signal && signal.aborted)) {
           aiText = await callLiveChatModel(
@@ -821,7 +1401,8 @@ export function useLiveMode({
           ).catch(() => '');
         }
         if (!aiText && !(signal && signal.aborted)) {
-          const backupLiveModel = primaryLiveModel === 'openai/gpt-oss-120b' ? 'openai/gpt-oss-20b' : 'openai/gpt-oss-120b';
+          const backupLiveModel =
+            primaryLiveModel === 'openai/gpt-oss-120b' ? 'openai/gpt-oss-20b' : 'openai/gpt-oss-120b';
           aiText = await callLiveChatModel(
             backupLiveModel,
             'low',
@@ -841,7 +1422,7 @@ export function useLiveMode({
           const retried = await callLiveChatModel(
             'openai/gpt-oss-120b',
             'low',
-            450,
+            420,
             retryPrompt,
             [{ role: 'user', content: userVoiceText }],
             signal,
@@ -850,10 +1431,14 @@ export function useLiveMode({
             sttMeta
           ).catch(() => '');
           if (retried && !isLiveReplyLanguageMismatch(retried, resolvedTurnLang)) {
-            aiText = retried;
+            aiText = cleanTeluguOutput(retried, 'live');
           }
         }
-        if ((signal && signal.aborted) || !isLiveActiveRef.current) return;
+
+        if ((signal && signal.aborted) || !isLiveActiveRef.current) {
+          rollbackUserHistoryIfAborted();
+          return;
+        }
         if (!aiText) {
           const fallbackReplies = {
             en: 'Hey, say that again?',
@@ -869,15 +1454,18 @@ export function useLiveMode({
 
         console.log(`[Live] LLM: ${(performance.now() - llmT0).toFixed(0)}ms`);
         conversationHistoryRef.current.push({ role: 'assistant', content: aiText });
+        assistantCommitted = true;
         appendCompletedAIMessage(aiText);
         console.log(`[Live] STT+LLM total before TTS: ${(performance.now() - roundTripT0).toFixed(0)}ms`);
 
-        if (streamed) await speaker.finish(aiText);
+        if (streamed) await activeSpeaker.finish(aiText);
         else await speakAIResponse(aiText, signal, resolvedTurnLang);
       } catch (err) {
-        if (err?.name === 'AbortError' || !isLiveActiveRef.current) return;
+        rollbackUserHistoryIfAborted();
+        if (err?.name === 'AbortError' || signal?.aborted || !isLiveActiveRef.current) return;
         console.warn('[Live] LLM error:', err);
-        if (isLiveActiveRef.current) setTimeout(() => startContinuousListeningRef.current?.(), 300);
+        isProcessingTurnRef.current = false;
+        if (isLiveActiveRef.current) setTimeout(() => resumeIdleListening(), 250);
       }
     },
     [
@@ -887,18 +1475,20 @@ export function useLiveMode({
       createLiveSpeaker,
       currentLanguageRef,
       resolveLiveTurnLanguage,
+      resumeIdleListening,
       speakAIResponse,
+      stopAudioPlayback,
       updateLiveDisplay
     ]
   );
 
   const processWavWithSTT = useCallback(
-    async (wavBlob) => {
+    async (wavBlob, voiceSnapshot = null) => {
       if (!isLiveActiveRef.current) return;
       if (liveTurnAbortCtrlRef.current) {
         try {
           liveTurnAbortCtrlRef.current.abort();
-        } catch {}
+        } catch { }
       }
       liveTurnAbortCtrlRef.current = new AbortController();
       const signal = liveTurnAbortCtrlRef.current.signal;
@@ -910,54 +1500,75 @@ export function useLiveMode({
       );
       try {
         const sttT0 = performance.now();
-        const sttResult = await fetchSTTWithMeta(wavBlob, liveLangModeRef.current, true, signal);
+        const sttMode = resolveSttMode(sessionLangRef.current, liveLangModeRef.current);
+        const sttResult = await fetchSTTWithMeta(wavBlob, sttMode, true, signal);
         const transcript = (sttResult?.text || '').trim();
         console.log(
-          `[Live] STT (${sttResult?.languageCode || 'auto'} ${sttResult?.languageProbability || ''}): ${(
+          `[Live] STT [mode=${sttMode}] (${sttResult?.languageCode || 'auto'} ${sttResult?.languageProbability || ''}): ${(
             performance.now() - sttT0
           ).toFixed(0)}ms`
         );
         if (signal.aborted || !isLiveActiveRef.current) return;
         if (!transcript || /^[\s.,!?…\-–—~"'`।]+$/u.test(transcript)) {
-          startContinuousListeningRef.current?.();
+          resumeIdleListening();
           return;
         }
-        const prevLang = lastLiveTurnLangRef.current || currentLanguageRef.current || 'en';
-        const turnLang = resolveLiveTurnLanguage(transcript, sttResult);
+
+        confirmPrimaryUserProfile(voiceSnapshot);
+
+        const prevLang = sessionLangRef.current || currentLanguageRef.current || 'en';
+        const langOutcome = resolveLiveTurnLanguage(transcript, sttResult);
+        const turnLang = langOutcome.lang;
         currentLanguageRef.current = turnLang;
-        lastLiveTurnLangRef.current = turnLang;
+        lastLiveTurnLangRef.current = sessionLangRef.current;
+
         console.log(
-          `[Live] Language resolved: prev=${prevLang} -> turn=${turnLang} (pending=${livePendingLangRef.current}:${livePendingCountRef.current})`
+          `[Live] Language resolved: prev=${prevLang} -> turn=${turnLang} (locked=${langOutcome.locked}, session=${sessionLangRef.current})`
         );
         await processLiveUserVoice(transcript, signal, turnLang, prevLang, sttResult);
       } catch (err) {
-        if (err?.name === 'AbortError' || !isLiveActiveRef.current) return;
+        if (err?.name === 'AbortError' || signal.aborted || !isLiveActiveRef.current) return;
+        isProcessingTurnRef.current = false;
         showErrorToast('Voice error. Retrying...');
-        if (isLiveActiveRef.current) setTimeout(() => startContinuousListeningRef.current?.(), 300);
+        if (isLiveActiveRef.current) setTimeout(() => resumeIdleListening(), 250);
+      } finally {
+        if (!signal.aborted && !isAITalkingRef.current && !speechStartedRef.current) {
+          isProcessingTurnRef.current = false;
+        }
       }
     },
-    [currentLanguageRef, processLiveUserVoice, resolveLiveTurnLanguage, showErrorToast, updateLiveDisplay]
+    [
+      confirmPrimaryUserProfile,
+      currentLanguageRef,
+      processLiveUserVoice,
+      resolveLiveTurnLanguage,
+      resumeIdleListening,
+      showErrorToast,
+      updateLiveDisplay
+    ]
   );
 
-  // User started talking while AI was speaking/thinking: cut AI off and keep capturing the user
   const triggerBargeIn = useCallback(
-    (now) => {
+    (now, elapsedBargeMs = 280) => {
       if (liveTurnAbortCtrlRef.current) {
         try {
           liveTurnAbortCtrlRef.current.abort();
-        } catch {}
+        } catch { }
         liveTurnAbortCtrlRef.current = null;
       }
-      stopAudioPlayback();
+      isDuckedRef.current = false;
+      stopAudioPlayback(BARGE_IN_FADE_SEC);
       isProcessingTurnRef.current = false;
       bargeMsRef.current = 0;
+      onsetMsRef.current = 0;
 
       pcmChunksRef.current = [...preSpeechBufferRef.current];
       preSpeechBufferRef.current = [];
+      preSpeechSamplesRef.current = 0;
       speechStartedRef.current = true;
-      speechStartTimeRef.current = now - 250;
+      speechStartTimeRef.current = now - Math.min(400, elapsedBargeMs);
       lastSpeechTimeRef.current = now;
-      activeSpeechFramesRef.current = 6;
+      activeSpeechFramesRef.current = Math.max(5, Math.ceil(elapsedBargeMs / VAD_POLL_MS));
       lastSpeechChunkIdxRef.current = pcmChunksRef.current.length;
       updateLiveDisplay(
         'listening',
@@ -968,25 +1579,294 @@ export function useLiveMode({
     [currentLanguageRef, stopAudioPlayback, updateLiveDisplay]
   );
 
+  const matchesPrimaryUser = useCallback((td, feat, strictGuard, snrDb = 0) => {
+    const profile = userVoiceProfileRef.current;
+    if (!profile) {
+      return strictGuard ? td.rms >= 0.03 : td.rms >= 0.013;
+    }
+
+    const sim = cosineSimilarity(profile.bands, feat.bands);
+    const rmsRatio = td.rms / Math.max(0.014, profile.loudnessRms);
+    const pitchDiffRatio =
+      td.pitchHz > 0 && profile.pitchHz > 0
+        ? Math.abs(td.pitchHz - profile.pitchHz) / profile.pitchHz
+        : 0;
+
+    if (strictGuard) {
+      return sim >= 0.7 && rmsRatio >= 0.42 && pitchDiffRatio <= 0.42;
+    }
+
+    const quietTimbreMatch = snrDb >= 14 && sim >= 0.64 && pitchDiffRatio <= 0.5 && td.rms >= 0.012;
+    const normalMatch = sim >= 0.6 && rmsRatio >= 0.22 && pitchDiffRatio <= 0.52;
+    return quietTimbreMatch || normalMatch;
+  }, []);
+
+  const handleIncomingPcmChunk = useCallback((chunk) => {
+    if (!isLiveActiveRef.current || !recorderCtxRef.current) return;
+    const sr = recorderCtxRef.current.sampleRate || 16000;
+
+    if (speechStartedRef.current && !isProcessingTurnRef.current && !isAITalkingRef.current) {
+      pcmChunksRef.current.push(chunk);
+      return;
+    }
+
+    const aiBusyOrThinking = isAITalkingRef.current || isProcessingTurnRef.current;
+    const maxPreMs = aiBusyOrThinking ? 520 : 250;
+    const maxSamples = Math.floor((sr * maxPreMs) / 1000);
+
+    preSpeechBufferRef.current.push(chunk);
+    preSpeechSamplesRef.current += chunk.length;
+    while (preSpeechSamplesRef.current > maxSamples && preSpeechBufferRef.current.length > 1) {
+      const removed = preSpeechBufferRef.current.shift();
+      preSpeechSamplesRef.current -= removed.length;
+    }
+  }, []);
+
+  const pushVoiceFrame = useCallback((feat, td) => {
+    if (pendingVoiceFramesRef.current.length < MAX_PROFILE_FRAMES) {
+      pendingVoiceFramesRef.current.push({ bands: feat.bands, pitchHz: td.pitchHz, rms: td.rms });
+    }
+  }, []);
+
+  const runVadTick = useCallback(() => {
+    if (!isLiveActiveRef.current || !micAnalyserNodeRef.current || !recorderCtxRef.current) return;
+
+    const analyser = micAnalyserNodeRef.current;
+    const sr = recorderCtxRef.current.sampleRate || 16000;
+    const timeData = micTimeDataRef.current;
+    const freqData = micFreqDataRef.current;
+    if (!timeData || !freqData) return;
+
+    const now = Date.now();
+    const dtMs =
+      lastVadTickAtRef.current > 0
+        ? Math.min(60, Math.max(10, now - lastVadTickAtRef.current))
+        : VAD_POLL_MS;
+    lastVadTickAtRef.current = now;
+
+    analyser.getFloatTimeDomainData(timeData);
+    analyser.getFloatFrequencyData(freqData);
+
+    const td = analyzeTimeDomain(timeData, sr);
+    const feat = extractVocalFeatures(freqData, sr, analyser.fftSize);
+
+    if (calibrationFramesRef.current < 14) {
+      calibrationFramesRef.current += 1;
+      const safeDb = td.rms < 0.045 ? Math.min(-36, feat.vocalDb) : -62;
+      noiseFloorDbRef.current =
+        calibrationFramesRef.current === 1
+          ? safeDb
+          : noiseFloorDbRef.current * 0.72 + safeDb * 0.28;
+      return;
+    }
+
+    if (
+      !speechStartedRef.current &&
+      (!td.voiced || feat.spectralFlatness > 0.45 || feat.vocalDb < noiseFloorDbRef.current + 6)
+    ) {
+      const alpha = feat.vocalDb < noiseFloorDbRef.current ? 0.16 : 0.03;
+      noiseFloorDbRef.current = Math.min(
+        -34,
+        noiseFloorDbRef.current * (1 - alpha) + feat.vocalDb * alpha
+      );
+    }
+
+    const aiBusy = isAITalkingRef.current;
+    const thinking = isProcessingTurnRef.current && !aiBusy;
+    const inPostEchoGuard = !aiBusy && now - lastAIEndAtRef.current < AFTER_AI_COOLDOWN_MS;
+    const strictGuard = aiBusy || thinking || inPostEchoGuard;
+
+    const echoBoostDb = aiBusy && aiPlaybackRmsRef.current > 0.06 ? 2.5 : 0;
+    const snrDb = feat.vocalDb - noiseFloorDbRef.current;
+    const minSnr = (strictGuard ? 13.0 : 8.5) + echoBoostDb;
+    const minVocalRatio = strictGuard ? 0.56 : 0.46;
+    const maxFlatness = strictGuard ? 0.36 : 0.45;
+
+    const isPrimaryHumanSpeech =
+      td.voiced &&
+      snrDb >= minSnr &&
+      feat.vocalRatio >= minVocalRatio &&
+      feat.spectralFlatness <= maxFlatness &&
+      matchesPrimaryUser(td, feat, strictGuard, snrDb);
+
+    /* ---- Case A: AI Speaking or Thinking -> Duck first, confirm primary-user barge-in ---- */
+    if (aiBusy || thinking) {
+      if (!BARGE_IN_ENABLED) return;
+
+      if (aiBusy && now - aiSpeechStartedAtRef.current < BARGE_IN_GRACE_MS) {
+        bargeMsRef.current = 0;
+        pendingVoiceFramesRef.current = [];
+        return;
+      }
+
+      if (isPrimaryHumanSpeech) {
+        bargeMsRef.current += dtMs;
+        pushVoiceFrame(feat, td);
+
+        if (aiBusy && bargeMsRef.current >= BARGE_IN_DUCK_MS) {
+          setPlaybackDucked(true);
+        }
+
+        const needMs = aiBusy ? BARGE_IN_SPEAKING_MS : BARGE_IN_THINKING_MS;
+        if (bargeMsRef.current >= needMs) {
+          const elapsed = bargeMsRef.current;
+          triggerBargeIn(now, elapsed);
+        }
+      } else {
+        bargeMsRef.current = Math.max(0, bargeMsRef.current - dtMs * 2);
+        if (bargeMsRef.current === 0) {
+          pendingVoiceFramesRef.current = [];
+          if (isDuckedRef.current) setPlaybackDucked(false);
+        }
+      }
+      return;
+    }
+
+    /* ---- Case B: Idle Listening -> clean onset for primary human user ---- */
+    if (!speechStartedRef.current) {
+      if (isPrimaryHumanSpeech) {
+        onsetMsRef.current += dtMs;
+        pushVoiceFrame(feat, td);
+        if (onsetMsRef.current >= LISTEN_ONSET_MS) {
+          speechStartedRef.current = true;
+          speechStartTimeRef.current = now - onsetMsRef.current;
+          lastSpeechTimeRef.current = now;
+          activeSpeechFramesRef.current = Math.max(4, Math.ceil(onsetMsRef.current / VAD_POLL_MS));
+          onsetMsRef.current = 0;
+
+          pcmChunksRef.current = [...preSpeechBufferRef.current];
+          preSpeechBufferRef.current = [];
+          preSpeechSamplesRef.current = 0;
+          lastSpeechChunkIdxRef.current = pcmChunksRef.current.length;
+
+          updateLiveDisplay(
+            'listening',
+            'LISTENING',
+            currentLanguageRef.current === 'te' ? TELUGU_LIVE_STATUS_TEXT.listeningActive : 'Listening...'
+          );
+        }
+      } else {
+        onsetMsRef.current = Math.max(0, onsetMsRef.current - dtMs * 2);
+        if (onsetMsRef.current === 0) pendingVoiceFramesRef.current = [];
+      }
+      return;
+    }
+
+    /* ---- Case C: Active Capture -> Primary-user keep-alive + Unvoiced consonant bridge ---- */
+    const keepAliveSpeech =
+      td.voiced &&
+      snrDb >= 6.8 &&
+      feat.vocalRatio >= 0.38 &&
+      feat.spectralFlatness <= 0.48 &&
+      matchesPrimaryUser(td, feat, false, snrDb);
+
+    const isTrailingConsonant =
+      !td.voiced &&
+      snrDb >= 8.5 &&
+      feat.vocalRatio >= 0.34 &&
+      td.zcr <= 0.44 &&
+      td.rms >= 0.014 &&
+      now - lastSpeechTimeRef.current < 160;
+
+    if (keepAliveSpeech) {
+      activeSpeechFramesRef.current += 1;
+      lastSpeechTimeRef.current = now;
+      lastSpeechChunkIdxRef.current = pcmChunksRef.current.length;
+      pushVoiceFrame(feat, td);
+    } else if (isTrailingConsonant) {
+      lastSpeechChunkIdxRef.current = pcmChunksRef.current.length;
+    }
+
+    const speechDur = now - speechStartTimeRef.current;
+    const silenceMs = now - lastSpeechTimeRef.current;
+    const silenceHangMs = speechDur < 1400 ? SILENCE_HANG_SHORT_MS : SILENCE_HANG_LONG_MS;
+
+    if (silenceMs >= silenceHangMs || speechDur >= MAX_UTTERANCE_MS) {
+      isProcessingTurnRef.current = true;
+      bargeMsRef.current = 0;
+      onsetMsRef.current = 0;
+
+      const trimEnd = computeTailEndIndex(
+        pcmChunksRef.current,
+        lastSpeechChunkIdxRef.current,
+        sr,
+        TAIL_PAD_MS
+      );
+      const captured = pcmChunksRef.current.slice(0, trimEnd);
+      const voicedFrames = activeSpeechFramesRef.current;
+      const snapshot = buildVoiceSnapshot(pendingVoiceFramesRef.current);
+
+      pcmChunksRef.current = [];
+      preSpeechBufferRef.current = [];
+      preSpeechSamplesRef.current = 0;
+      pendingVoiceFramesRef.current = [];
+      speechStartedRef.current = false;
+      activeSpeechFramesRef.current = 0;
+
+      const totalDurSec = captured.reduce((a, c) => a + c.length, 0) / sr;
+      const voicedDurationMs = voicedFrames * VAD_POLL_MS;
+
+      if (totalDurSec < MIN_UTTERANCE_MS / 1000 || voicedFrames < 4 || voicedDurationMs < 100) {
+        isProcessingTurnRef.current = false;
+        return;
+      }
+
+      processWavWithSTT(encodePCMToWav16k(captured, sr, { highPass: false }), snapshot);
+    }
+  }, [
+    currentLanguageRef,
+    matchesPrimaryUser,
+    processWavWithSTT,
+    pushVoiceFrame,
+    setPlaybackDucked,
+    triggerBargeIn,
+    updateLiveDisplay
+  ]);
+
+  const runVadTickRef = useRef(runVadTick);
+  useEffect(() => {
+    runVadTickRef.current = runVadTick;
+  }, [runVadTick]);
+
+  const handleIncomingPcmChunkRef = useRef(handleIncomingPcmChunk);
+  useEffect(() => {
+    handleIncomingPcmChunkRef.current = handleIncomingPcmChunk;
+  }, [handleIncomingPcmChunk]);
+
   const startContinuousListening = useCallback(async () => {
     if (!isLiveActiveRef.current || isAITalkingRef.current) return;
-    // User is already mid-sentence (barge-in) - never wipe what we are capturing
     if (speechStartedRef.current && !isProcessingTurnRef.current) return;
 
     isProcessingTurnRef.current = false;
     pcmChunksRef.current = [];
     preSpeechBufferRef.current = [];
+    preSpeechSamplesRef.current = 0;
+    pendingVoiceFramesRef.current = [];
     speechStartedRef.current = false;
     activeSpeechFramesRef.current = 0;
     lastSpeechChunkIdxRef.current = 0;
     bargeMsRef.current = 0;
+    onsetMsRef.current = 0;
+    lastVadTickAtRef.current = 0;
 
     if (!mediaStreamRef.current || mediaStreamRef.current.getTracks().every((t) => t.readyState === 'ended')) {
       try {
-        mediaStreamRef.current = await navigator.mediaDevices.getUserMedia({
-          audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true, channelCount: 1 }
+        const stream = await navigator.mediaDevices.getUserMedia({
+          audio: {
+            channelCount: 1,
+            sampleRate: 16000,
+            echoCancellation: true,
+            noiseSuppression: true,
+            autoGainControl: true
+          }
         });
+        if (!isLiveActiveRef.current) {
+          stream.getTracks().forEach((t) => t.stop());
+          return;
+        }
+        mediaStreamRef.current = stream;
       } catch {
+        if (!isLiveActiveRef.current) return;
         showErrorToast('Microphone permission denied.');
         updateLiveDisplay('listening', 'MIC BLOCKED', 'Please allow microphone access.');
         return;
@@ -996,20 +1876,91 @@ export function useLiveMode({
     }
 
     if (!recorderCtxRef.current || recorderCtxRef.current.state === 'closed') {
-      const recCtx = createAudioContext();
+      const recCtx = createAudioContext(16000);
       const micSrc = recCtx.createMediaStreamSource(mediaStreamRef.current);
-      const proc = recCtx.createScriptProcessor(FRAME_SIZE, 1, 1);
-      const gain = recCtx.createGain();
-      gain.gain.value = 0;
-      micSrc.connect(proc);
-      proc.connect(gain);
-      gain.connect(recCtx.destination);
+
+      const highpass = recCtx.createBiquadFilter();
+      highpass.type = 'highpass';
+      highpass.frequency.value = 115;
+      highpass.Q.value = 0.707;
+
+      const lowpass = recCtx.createBiquadFilter();
+      lowpass.type = 'lowpass';
+      lowpass.frequency.value = 3600;
+      lowpass.Q.value = 0.707;
+
+      const micAnalyser = recCtx.createAnalyser();
+      micAnalyser.fftSize = recCtx.sampleRate <= 24000 ? 512 : 2048;
+      micAnalyser.smoothingTimeConstant = 0.2;
+
+      const silentGain = recCtx.createGain();
+      silentGain.gain.value = 0;
+      silentGain.connect(recCtx.destination);
+
+      micSrc.connect(highpass);
+      highpass.connect(micAnalyser);
+      highpass.connect(lowpass);
+
+      let captureNode = null;
+      if (recCtx.audioWorklet) {
+        try {
+          const blob = new Blob([CAPTURE_WORKLET_CODE], { type: 'application/javascript' });
+          const url = URL.createObjectURL(blob);
+          workletUrlRef.current = url;
+          await recCtx.audioWorklet.addModule(url);
+
+          if (!isLiveActiveRef.current) {
+            URL.revokeObjectURL(url);
+            workletUrlRef.current = null;
+            recCtx.close().catch(() => { });
+            return;
+          }
+
+          const workletNode = new AudioWorkletNode(recCtx, 'live-pcm-capture');
+          workletNode.port.onmessage = (e) => handleIncomingPcmChunkRef.current?.(e.data);
+          lowpass.connect(workletNode);
+          workletNode.connect(silentGain);
+          captureNode = workletNode;
+        } catch {
+          if (workletUrlRef.current) {
+            URL.revokeObjectURL(workletUrlRef.current);
+            workletUrlRef.current = null;
+          }
+          if (!isLiveActiveRef.current) {
+            recCtx.close().catch(() => { });
+            return;
+          }
+        }
+      }
+
+      if (!captureNode) {
+        const proc = recCtx.createScriptProcessor(FRAME_SIZE, 1, 1);
+        proc.onaudioprocess = (event) => {
+          handleIncomingPcmChunkRef.current?.(new Float32Array(event.inputBuffer.getChannelData(0)));
+        };
+        lowpass.connect(proc);
+        proc.connect(silentGain);
+        captureNode = proc;
+      }
+
       recorderCtxRef.current = recCtx;
       micSourceNodeRef.current = micSrc;
-      processorNodeRef.current = proc;
-      silentGainNodeRef.current = gain;
+      highpassNodeRef.current = highpass;
+      lowpassNodeRef.current = lowpass;
+      micAnalyserNodeRef.current = micAnalyser;
+      processorNodeRef.current = captureNode;
+      silentGainNodeRef.current = silentGain;
+      micTimeDataRef.current = new Float32Array(micAnalyser.fftSize);
+      micFreqDataRef.current = new Float32Array(micAnalyser.frequencyBinCount);
+      calibrationFramesRef.current = 0;
     } else if (recorderCtxRef.current.state === 'suspended') {
-      await recorderCtxRef.current.resume().catch(() => {});
+      await recorderCtxRef.current.resume().catch(() => { });
+    }
+
+    if (!isLiveActiveRef.current) return;
+
+    if (!vadLoopTimerRef.current) {
+      vadLoopTimerRef.current = setInterval(() => runVadTickRef.current?.(), VAD_POLL_MS);
     }
 
     updateLiveDisplay(
@@ -1017,98 +1968,7 @@ export function useLiveMode({
       'LISTENING',
       currentLanguageRef.current === 'te' ? TELUGU_LIVE_STATUS_TEXT.listeningIdle : 'Listening...'
     );
-
-    processorNodeRef.current.onaudioprocess = (event) => {
-      if (!isLiveActiveRef.current) return;
-
-      const copy = new Float32Array(event.inputBuffer.getChannelData(0));
-      let sum = 0;
-      for (let i = 0; i < copy.length; i++) sum += copy[i] * copy[i];
-      const rms = Math.sqrt(sum / copy.length);
-      const now = Date.now();
-      const sr = recorderCtxRef.current?.sampleRate || 48000;
-      const frameMs = (copy.length / sr) * 1000;
-
-      const aiBusy = isAITalkingRef.current;
-      const thinking = isProcessingTurnRef.current && !aiBusy;
-
-      /* ---- AI is speaking or thinking: only watch for barge-in ---- */
-      if (aiBusy || thinking) {
-        if (!BARGE_IN_ENABLED) return;
-
-        // keep a rolling buffer so the start of the user's words is not lost
-        preSpeechBufferRef.current.push(copy);
-        const maxFrames = Math.ceil(650 / frameMs);
-        while (preSpeechBufferRef.current.length > maxFrames) preSpeechBufferRef.current.shift();
-
-        if (aiBusy && now - aiSpeechStartedAtRef.current < BARGE_IN_GRACE_MS) {
-          bargeMsRef.current = 0;
-          return;
-        }
-
-        const thr = aiBusy
-          ? Math.max(BARGE_IN_MIN_RMS, liveNoiseFloorRef.current * 6)
-          : Math.max(0.02, liveNoiseFloorRef.current * 3.5);
-        if (rms > thr) bargeMsRef.current += frameMs;
-        else bargeMsRef.current = Math.max(0, bargeMsRef.current - frameMs * 0.5);
-
-        const needMs = aiBusy ? BARGE_IN_SPEAKING_MS : BARGE_IN_THINKING_MS;
-        if (bargeMsRef.current >= needMs) triggerBargeIn(now);
-        return;
-      }
-
-      /* ---- Normal listening ---- */
-      const threshold = Math.max(0.015, Math.min(0.034, liveNoiseFloorRef.current * 2.5));
-
-      if (rms > threshold) {
-        if (!speechStartedRef.current) {
-          // ignore the tiny echo tail right after AI audio stops
-          if (now - lastAIEndAtRef.current < AFTER_AI_COOLDOWN_MS) return;
-          speechStartedRef.current = true;
-          speechStartTimeRef.current = now;
-          activeSpeechFramesRef.current = 0;
-          pcmChunksRef.current = [...preSpeechBufferRef.current];
-          preSpeechBufferRef.current = [];
-          updateLiveDisplay(
-            'listening',
-            'LISTENING',
-            currentLanguageRef.current === 'te' ? TELUGU_LIVE_STATUS_TEXT.listeningActive : 'Listening...'
-          );
-        }
-        activeSpeechFramesRef.current += 1;
-        lastSpeechTimeRef.current = now;
-        pcmChunksRef.current.push(copy);
-        lastSpeechChunkIdxRef.current = pcmChunksRef.current.length;
-      } else if (speechStartedRef.current) {
-        pcmChunksRef.current.push(copy);
-        const speechDur = now - speechStartTimeRef.current;
-        const silenceHangMs = speechDur < 1800 ? SILENCE_HANG_SHORT_MS : SILENCE_HANG_LONG_MS;
-        if (now - lastSpeechTimeRef.current > silenceHangMs || speechDur > MAX_UTTERANCE_MS) {
-          isProcessingTurnRef.current = true;
-          bargeMsRef.current = 0;
-          const trimEnd = Math.min(pcmChunksRef.current.length, lastSpeechChunkIdxRef.current + 2);
-          const captured = pcmChunksRef.current.slice(0, Math.max(1, trimEnd));
-          const voicedFrames = activeSpeechFramesRef.current;
-          pcmChunksRef.current = [];
-          preSpeechBufferRef.current = [];
-          speechStartedRef.current = false;
-          activeSpeechFramesRef.current = 0;
-          const totalDurSec = captured.reduce((a, c) => a + c.length, 0) / sr;
-          const voicedDurationMs = voicedFrames * frameMs;
-          if (totalDurSec < 0.25 || voicedFrames < 3 || voicedDurationMs < 140) {
-            isProcessingTurnRef.current = false;
-            return;
-          }
-          processWavWithSTT(encodePCMToWav16k(captured, sr));
-        }
-      } else {
-        liveNoiseFloorRef.current = liveNoiseFloorRef.current * 0.92 + rms * 0.08;
-        preSpeechBufferRef.current.push(copy);
-        const maxPre = Math.ceil(220 / frameMs);
-        while (preSpeechBufferRef.current.length > maxPre) preSpeechBufferRef.current.shift();
-      }
-    };
-  }, [currentLanguageRef, processWavWithSTT, showErrorToast, triggerBargeIn, updateLiveDisplay]);
+  }, [currentLanguageRef, showErrorToast, updateLiveDisplay]);
 
   useEffect(() => {
     startContinuousListeningRef.current = startContinuousListening;
@@ -1117,16 +1977,24 @@ export function useLiveMode({
   const openLiveMode = useCallback(async () => {
     onBeforeOpen?.();
     ensurePlaybackUnlocked();
-    fetch(API_ENDPOINTS.HEALTH).catch(() => {});
-    warmNakshatraLocation().catch(() => {});
+    prewarmWorkerOrigins();
+    warmNakshatraLocation().catch(() => { });
     trackAnalyticsEvent('live_start', { page: '/chat.html#live', mode: 'live' });
+
     isLiveActiveRef.current = true;
     isAITalkingRef.current = false;
     isProcessingTurnRef.current = false;
     speechStartedRef.current = false;
-    lastLiveTurnLangRef.current = null;
-    livePendingLangRef.current = null;
-    livePendingCountRef.current = 0;
+    isDuckedRef.current = false;
+    aiPlaybackRmsRef.current = 0;
+    sessionLangRef.current =
+      liveLangModeRef.current === 'te' || liveLangModeRef.current === 'en' ? liveLangModeRef.current : null;
+    lastLiveTurnLangRef.current = sessionLangRef.current;
+    userVoiceProfileRef.current = null;
+    manualOverrideBoostRef.current = false;
+    calibrationFramesRef.current = 0;
+    lastVadTickAtRef.current = 0;
+
     setIsLiveActive(true);
     updateLiveDisplay(
       'listening',
@@ -1140,47 +2008,90 @@ export function useLiveMode({
     isLiveActiveRef.current = false;
     isProcessingTurnRef.current = false;
     speechStartedRef.current = false;
-    livePendingLangRef.current = null;
-    livePendingCountRef.current = 0;
+    isDuckedRef.current = false;
+    aiPlaybackRmsRef.current = 0;
+    sessionLangRef.current = null;
+    lastLiveTurnLangRef.current = null;
+    userVoiceProfileRef.current = null;
+    manualOverrideBoostRef.current = false;
+
+    if (vadLoopTimerRef.current) {
+      clearInterval(vadLoopTimerRef.current);
+      vadLoopTimerRef.current = null;
+    }
+
     if (liveTurnAbortCtrlRef.current) {
       try {
         liveTurnAbortCtrlRef.current.abort();
-      } catch {}
+      } catch { }
       liveTurnAbortCtrlRef.current = null;
     }
+
     setIsLiveActive(false);
-    stopAudioPlayback();
+    stopAudioPlayback(0);
+
     try {
-      if (processorNodeRef.current) processorNodeRef.current.onaudioprocess = null;
-      processorNodeRef.current?.disconnect();
+      if (processorNodeRef.current) {
+        if ('onaudioprocess' in processorNodeRef.current) processorNodeRef.current.onaudioprocess = null;
+        if (processorNodeRef.current.port) processorNodeRef.current.port.onmessage = null;
+        processorNodeRef.current.disconnect();
+      }
+      micAnalyserNodeRef.current?.disconnect();
+      lowpassNodeRef.current?.disconnect();
+      highpassNodeRef.current?.disconnect();
       micSourceNodeRef.current?.disconnect();
       silentGainNodeRef.current?.disconnect();
-      recorderCtxRef.current?.close();
-    } catch {}
+      recorderCtxRef.current?.close().catch(() => { });
+    } catch { }
+
+    if (workletUrlRef.current) {
+      URL.revokeObjectURL(workletUrlRef.current);
+      workletUrlRef.current = null;
+    }
+
     processorNodeRef.current = null;
+    micAnalyserNodeRef.current = null;
+    lowpassNodeRef.current = null;
+    highpassNodeRef.current = null;
     micSourceNodeRef.current = null;
     silentGainNodeRef.current = null;
     recorderCtxRef.current = null;
+    micTimeDataRef.current = null;
+    micFreqDataRef.current = null;
+
     if (mediaStreamRef.current) {
       mediaStreamRef.current.getTracks().forEach((t) => t.stop());
       mediaStreamRef.current = null;
     }
+
+    try {
+      keepAliveOscRef.current?.stop();
+      keepAliveOscRef.current?.disconnect();
+      keepAliveGainRef.current?.disconnect();
+      liveAnalyserNodeRef.current?.disconnect();
+      playbackAudioCtxRef.current?.close().catch(() => { });
+    } catch { }
+    keepAliveOscRef.current = null;
+    keepAliveGainRef.current = null;
+    liveAnalyserNodeRef.current = null;
+    playbackAudioCtxRef.current = null;
   }, [stopAudioPlayback]);
 
   const interruptAI = useCallback(() => {
+    manualOverrideBoostRef.current = true;
     if (isAITalkingRef.current || isProcessingTurnRef.current) {
       if (liveTurnAbortCtrlRef.current) {
         try {
           liveTurnAbortCtrlRef.current.abort();
-        } catch {}
+        } catch { }
         liveTurnAbortCtrlRef.current = null;
       }
-      stopAudioPlayback();
+      stopAudioPlayback(BARGE_IN_FADE_SEC);
       isProcessingTurnRef.current = false;
       speechStartedRef.current = false;
-      startContinuousListening();
+      resumeIdleListening();
     }
-  }, [startContinuousListening, stopAudioPlayback]);
+  }, [resumeIdleListening, stopAudioPlayback]);
 
   const handleOrbTap = useCallback(() => {
     if (tapBlinkTimerRef.current) clearTimeout(tapBlinkTimerRef.current);
@@ -1196,7 +2107,14 @@ export function useLiveMode({
     setLiveLangMode((prev) => {
       const next = prev === 'auto' ? 'te' : prev === 'te' ? 'en' : 'auto';
       liveLangModeRef.current = next;
-      if (next === 'te' || next === 'en') currentLanguageRef.current = next;
+      if (next === 'te' || next === 'en') {
+        currentLanguageRef.current = next;
+        sessionLangRef.current = next;
+        lastLiveTurnLangRef.current = next;
+      } else {
+        sessionLangRef.current = null;
+        lastLiveTurnLangRef.current = null;
+      }
       return next;
     });
   }, [currentLanguageRef]);
@@ -1210,13 +2128,12 @@ export function useLiveMode({
     return () => document.removeEventListener('keydown', onKeyDown);
   }, [closeLiveMode, isLiveActive]);
 
-  // Mobile: when user returns to the tab, wake audio contexts so the call keeps working
   useEffect(() => {
     if (!isLiveActive) return;
     const onVisible = () => {
       if (document.visibilityState !== 'visible' || !isLiveActiveRef.current) return;
-      playbackAudioCtxRef.current?.resume?.().catch(() => {});
-      recorderCtxRef.current?.resume?.().catch(() => {});
+      playbackAudioCtxRef.current?.resume?.().catch(() => { });
+      recorderCtxRef.current?.resume?.().catch(() => { });
     };
     document.addEventListener('visibilitychange', onVisible);
     return () => document.removeEventListener('visibilitychange', onVisible);
