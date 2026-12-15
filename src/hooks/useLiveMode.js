@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { API_ENDPOINTS } from '../config/endpoints';
-import { LANG_NAME_MAP, TELUGU_LIVE_STATUS_TEXT } from '../config/prompts';
+import { buildLiveSystemPrompt, LANG_NAME_MAP, TELUGU_LIVE_STATUS_TEXT } from '../config/prompts';
 import { callLiveChatModel, streamLiveChatModel } from '../services/chatApi';
 import { trackAnalyticsEvent } from '../services/analytics';
 import { warmNakshatraLocation } from '../services/locationService';
@@ -1289,6 +1289,12 @@ export function useLiveMode({
       };
 
       const targetLangName = LANG_NAME_MAP[resolvedTurnLang] || 'the user language';
+      const liveSystemPrompt = buildLiveSystemPrompt({
+        resolvedTurnLang,
+        previousTurnLang,
+        targetLangName,
+        langDirective: getLangDirective(resolvedTurnLang)
+      });
       const turnHistory =
         resolvedTurnLang !== previousTurnLang
           ? conversationHistoryRef.current.slice(-1)
@@ -1313,7 +1319,7 @@ export function useLiveMode({
             primaryLiveModel,
             primaryLiveEffort,
             340,
-            '',
+            liveSystemPrompt,
             turnHistory,
             streamAbortCtrl.signal,
             resolvedTurnLang,
@@ -1362,13 +1368,14 @@ export function useLiveMode({
               'openai/gpt-oss-120b',
               'low',
               360,
-              retryPrompt,
+              liveSystemPrompt,
               [{ role: 'user', content: userVoiceText }],
               signal,
               resolvedTurnLang,
               previousTurnLang,
               sttMeta,
-              (d) => retrySpeaker.push(d)
+              (d) => retrySpeaker.push(d),
+              retryPrompt
             );
             aiText = cleanTeluguOutput(retried, 'live');
             if (aiText) {
@@ -1392,7 +1399,7 @@ export function useLiveMode({
             primaryLiveModel,
             primaryLiveEffort,
             280,
-            '',
+            liveSystemPrompt,
             turnHistory,
             signal,
             resolvedTurnLang,
@@ -1407,7 +1414,7 @@ export function useLiveMode({
             backupLiveModel,
             'low',
             360,
-            '',
+            liveSystemPrompt,
             turnHistory,
             signal,
             resolvedTurnLang,
@@ -1423,12 +1430,13 @@ export function useLiveMode({
             'openai/gpt-oss-120b',
             'low',
             420,
-            retryPrompt,
+            liveSystemPrompt,
             [{ role: 'user', content: userVoiceText }],
             signal,
             resolvedTurnLang,
             previousTurnLang,
-            sttMeta
+            sttMeta,
+            retryPrompt
           ).catch(() => '');
           if (retried && !isLiveReplyLanguageMismatch(retried, resolvedTurnLang)) {
             aiText = cleanTeluguOutput(retried, 'live');

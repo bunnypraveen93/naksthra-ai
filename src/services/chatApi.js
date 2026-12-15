@@ -1,4 +1,6 @@
 import { API_ENDPOINTS } from '../config/endpoints';
+import { SYSTEM_PROMPT } from '../config/prompts';
+import { getLangDirective } from '../utils/language';
 import { cleanTeluguOutput } from '../utils/textCleaners';
 import { getClientMeta } from './analytics';
 import {
@@ -31,6 +33,7 @@ export async function sendChatCompletion({
       temperature: isDeep ? 0.15 : isHowTo ? 0.2 : 0.38,
       max_tokens: isDeep || isHowTo ? 2400 : 1800,
       ...(language ? { language } : {}),
+      ...(combinedSystem ? { system_prompt: String(combinedSystem).trim() } : {}),
       city: nakshatraClientLocation.city || null,
       location: getClientLocationPayload(),
       timezone: getClientTimezone(),
@@ -46,8 +49,16 @@ export async function sendChatCompletion({
   return response.json();
 }
 
-export async function continueChatCompletion({ historySlice, currentReplyText, currentLanguage }) {
+export async function continueChatCompletion({
+  historySlice,
+  currentReplyText,
+  currentLanguage,
+  combinedSystem = null
+}) {
   const cleanHistory = (Array.isArray(historySlice) ? historySlice : []).filter((m) => m && m.role !== 'system');
+  const systemPrompt =
+    combinedSystem ||
+    (currentLanguage ? `${SYSTEM_PROMPT}\n\n${getLangDirective(currentLanguage)}` : SYSTEM_PROMPT);
 
   const res = await fetch(API_ENDPOINTS.GROQ_CHAT, {
     method: 'POST',
@@ -56,6 +67,7 @@ export async function continueChatCompletion({ historySlice, currentReplyText, c
       model: 'openai/gpt-oss-120b',
       mode: 'chat',
       language: currentLanguage || undefined,
+      system_prompt: String(systemPrompt).trim(),
       max_tokens: 2000,
       client_meta: getClientMeta('/chat.html'),
       messages: [
@@ -80,6 +92,7 @@ function buildLiveRequestPayload({
   model,
   effort,
   maxTokens,
+  systemPrompt,
   extraDirective,
   historyMsgs,
   turnLang,
@@ -99,6 +112,7 @@ function buildLiveRequestPayload({
     language: turnLang,
     prev_language: prevLang || turnLang,
     script_preference: 'native',
+    ...(systemPrompt ? { system_prompt: String(systemPrompt).trim() } : {}),
     ...(extraDirective ? { extra_directive: String(extraDirective).trim() } : {}),
     city: nakshatraClientLocation.city || null,
     location: getClientLocationPayload(),
@@ -123,7 +137,8 @@ export async function callLiveChatModel(
   signal,
   turnLang,
   prevLang,
-  sttMeta = null
+  sttMeta = null,
+  extraDirective = ''
 ) {
   const res = await fetch(API_ENDPOINTS.GROQ_CHAT, {
     method: 'POST',
@@ -134,7 +149,8 @@ export async function callLiveChatModel(
         model,
         effort,
         maxTokens,
-        extraDirective: systemPrompt,
+        systemPrompt,
+        extraDirective,
         historyMsgs,
         turnLang,
         prevLang,
@@ -161,7 +177,8 @@ export async function streamLiveChatModel(
   turnLang,
   prevLang,
   sttMeta,
-  onDelta
+  onDelta,
+  extraDirective = ''
 ) {
   const res = await fetch(API_ENDPOINTS.GROQ_CHAT, {
     method: 'POST',
@@ -172,7 +189,8 @@ export async function streamLiveChatModel(
         model,
         effort,
         maxTokens,
-        extraDirective: systemPrompt,
+        systemPrompt,
+        extraDirective,
         historyMsgs,
         turnLang,
         prevLang,
