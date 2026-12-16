@@ -86,7 +86,7 @@ export function stripStageDirections(text) {
     .replace(/\*(?:laughs?|sighs?|chuckles?|smiles?|giggles?|softly|gently|whispers?)\*/gi, ' ');
 }
 
-export function detectVoiceMoodProfile(text = '') {
+export function detectVoiceMoodProfile(text = '', model = 'bulbul:v3') {
   const t = String(text || '');
   if (
     /(?:అయ్యో|అవునా,\s*కొంచెం\s*కష్టం|కష్టంగానే|బాధ|కష్టం|టెన్షన్|సారీ|ప్రశాంతంగా|కంగారు\s*పడకండి|డల్|ఒంటరి|అలసి|భయం|నొప్పి|ఏడుపు|\bsorry\b|\bheavy\b|\btake a (?:quiet|slow) breath\b|\bsad\b|\bstress(?:ed)?\b|\bworried\b|\bhurt\b|\btired\b|\blonely\b|\bcalm\b|\btough\b)/iu.test(
@@ -102,7 +102,7 @@ export function detectVoiceMoodProfile(text = '') {
   ) {
     return { mood: 'happy', pace: 1.08, temperature: 0.8 };
   }
-  return { mood: 'normal', pace: 1.05, temperature: 0.42 };
+  return { mood: 'normal', pace: 1.05, temperature: model === 'bulbul:v4-flash' ? 0.48 : 0.42 };
 }
 
 export function cleanTeluguOutput(text, mode = 'chat', langHint = null) {

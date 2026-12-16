@@ -946,7 +946,8 @@ export function useLiveMode({
         voice.speaker,
         voice.useEl,
         signal,
-        voice.model
+        voice.model,
+        voice
       );
 
       try {
@@ -968,7 +969,7 @@ export function useLiveMode({
           ...chunks
             .slice(1)
             .map((ch) =>
-              fetchTtsChunkAudio(ch, voice.targetLang, voice.speaker, voice.useEl, signal, voice.model)
+              fetchTtsChunkAudio(ch, voice.targetLang, voice.speaker, voice.useEl, signal, voice.model, voice)
             )
         ];
 
@@ -1080,7 +1081,8 @@ export function useLiveMode({
             item.voice.speaker,
             item.voice.useEl,
             signal,
-            item.voice.model
+            item.voice.model,
+            item.voice
           )
             .then(async (audio) => {
               if (!audio || !audio.arrayBuffer || dead()) return null;

@@ -465,14 +465,24 @@ export async function fetchTtsChunkAudio(
   speaker,
   preferElevenLabs,
   signal,
-  sarvamModel = 'bulbul:v4-flash'
+  sarvamModel = 'bulbul:v4-flash',
+  voiceConfig = null
 ) {
   const cleanText = String(chunkText || '').trim();
   if (!cleanText || !/[\p{L}\p{N}]/u.test(cleanText)) {
     return null;
   }
 
-  const safeLang = String(targetLang || 'en-IN');
+  const resolvedVoice = voiceConfig || {
+    targetLang: String(targetLang || 'en-IN'),
+    target_language_code: String(targetLang || 'en-IN'),
+    model: sarvamModel,
+    speaker,
+    speech_sample_rate: 24000,
+    enable_preprocessing: true,
+    output_audio_codec: 'mp3'
+  };
+  const safeLang = String(resolvedVoice.target_language_code || resolvedVoice.targetLang || targetLang || 'en-IN');
 
   const decodeSarvamJson = (ttsData) => {
     const audioBase64 = ttsData?.audios?.[0] || ttsData?.audio || ttsData?.audio_content;
@@ -487,21 +497,20 @@ export async function fetchTtsChunkAudio(
     if (!bypassCooldown && Date.now() < sarvamTtsCooldownUntil) {
       throw new Error('Sarvam TTS cooldown');
     }
-    const mood = detectVoiceMoodProfile(cleanText);
+    const activeModel = resolvedVoice.model || sarvamModel;
+    const mood = detectVoiceMoodProfile(cleanText, activeModel);
     const body = {
       text: cleanText,
       target_language_code: safeLang,
-      model: sarvamModel,
-      speaker,
+      model: activeModel,
+      speaker: resolvedVoice.speaker || speaker,
       pace: mood.pace,
-      enable_preprocessing: true,
-      speech_sample_rate: 24000,
-      output_audio_codec: 'mp3'
+      enable_preprocessing: resolvedVoice.enable_preprocessing ?? true,
+      speech_sample_rate: resolvedVoice.speech_sample_rate || 24000,
+      output_audio_codec: resolvedVoice.output_audio_codec || 'mp3'
     };
-    if (sarvamModel === 'bulbul:v3') {
+    if (activeModel === 'bulbul:v3' || activeModel === 'bulbul:v4-flash') {
       body.temperature = mood.temperature;
-    } else if (sarvamModel === 'bulbul:v4-flash') {
-      body.temperature = mood.mood === 'normal' ? 0.45 : mood.temperature;
     } else {
       body.pitch = 0.0;
       body.loudness = 1.0;

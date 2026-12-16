@@ -743,11 +743,18 @@ export function resolveTtsVoice(txt, hintLang) {
       ? 'kavya_hi_conversational'
       : 'simran_en_conversation';
 
+  const targetLang = LANG_BCP47_MAP[lang] || 'en-IN';
+
   return {
     lang,
-    targetLang: LANG_BCP47_MAP[lang] || 'en-IN',
+    targetLang,
+    target_language_code: targetLang,
+    speech_locale: targetLang,
     model: useV3 ? 'bulbul:v3' : 'bulbul:v4-flash',
     speaker,
+    speech_sample_rate: 24000,
+    enable_preprocessing: true,
+    output_audio_codec: 'mp3',
     useEl
   };
 }
