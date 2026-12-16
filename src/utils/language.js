@@ -705,7 +705,7 @@ export function resolveTtsVoice(txt, hintLang) {
     if (matchesBase || dominatesEnough) {
       lang = resolvedBest;
     }
-  } else if (bestN === 0 && latinWords.length >= 3 && INDIC_LANGS.includes(base)) {
+  } else if (bestN === 0 && latinWords.length >= 2 && INDIC_LANGS.includes(base)) {
     lang = 'en';
   } else if (GLOBAL_LANGS.includes(base) && bestN === 0) {
     lang = base;
@@ -713,10 +713,12 @@ export function resolveTtsVoice(txt, hintLang) {
 
   const regional = REGIONAL_TTS_LANGS.includes(lang);
   const useEl = GLOBAL_LANGS.includes(lang);
+  // Telugu uses bulbul:v3 ('pooja') because bulbul:v4-flash stretches final Telugu vowels
+  const useV3 = regional || lang === 'te';
   const speaker = regional
     ? 'kavitha'
     : lang === 'te'
-      ? 'pooja_te_conversation'
+      ? 'pooja'
       : lang === 'hi'
         ? 'kavya_hi_conversational'
         : 'simran_en_conversation';
@@ -724,7 +726,7 @@ export function resolveTtsVoice(txt, hintLang) {
   return {
     lang,
     targetLang: LANG_BCP47_MAP[lang] || 'en-IN',
-    model: regional ? 'bulbul:v3' : 'bulbul:v4-flash',
+    model: useV3 ? 'bulbul:v3' : 'bulbul:v4-flash',
     speaker,
     useEl
   };

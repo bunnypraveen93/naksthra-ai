@@ -7,7 +7,7 @@ const STT_OVERALL_TIMEOUT_MS = 9000;
 const SARVAM_STT_FAST_TIMEOUT_MS = 3000;
 const SARVAM_STT_HEDGE_DELAY_AUTO_MS = 1500;
 const SARVAM_STT_HEDGE_DELAY_TE_MS = 1900;
-const SARVAM_TTS_TIMEOUT_MS = 5200;
+const SARVAM_TTS_TIMEOUT_MS = 7500;
 const ELEVENLABS_TTS_TIMEOUT_MS = 6500;
 
 let sarvamSttCooldownUntil = 0;
@@ -486,18 +486,23 @@ export async function fetchTtsChunkAudio(
     if (!bypassCooldown && Date.now() < sarvamTtsCooldownUntil) {
       throw new Error('Sarvam TTS cooldown');
     }
+    const isTelugu = safeLang.toLowerCase().startsWith('te');
     const body = {
       text: cleanText,
       target_language_code: safeLang,
       model: sarvamModel,
       speaker,
-      pace: 1.0,
+      // Avoid exact 1.0 for Telugu so worker mood-pace never drops chunks to 0.93
+      pace: isTelugu ? 1.04 : 1.0,
       enable_preprocessing: true,
       speech_sample_rate: 24000,
       output_audio_codec: 'mp3'
     };
     if (sarvamModel === 'bulbul:v3') {
-      body.temperature = 0.65;
+      // Lower temperature stabilizes terminal Telugu vowel cadence without stretching
+      body.temperature = isTelugu ? 0.25 : 0.45;
+    } else if (sarvamModel === 'bulbul:v4-flash') {
+      body.temperature = 0.45;
     } else {
       body.pitch = 0.0;
       body.loudness = 1.0;

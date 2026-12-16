@@ -117,16 +117,18 @@ function prewarmWorkerOrigins() {
   }
 }
 
-// Removes ellipses, dashes, and repeated punctuation that cause Sarvam/ElevenLabs slow-stretch & rush lag
-function normalizeForSteadyProsody(text) {
-  const clean = sanitizeForSpeech(text);
+// Removes ellipses, dashes, and repeated punctuation that cause slow-stretch & rush lag
+function normalizeForSteadyProsody(text, langHint = null) {
+  const clean = sanitizeForSpeech(text, langHint);
   if (!clean) return '';
   return clean
     .replace(/\.{2,}|…+/g, ', ')
+    .replace(/\u2011/g, ' ')
     .replace(/\s*[—–]+\s*/g, ', ')
     .replace(/([!?]){2,}/g, '$1')
     .replace(/,\s*,+/g, ',')
     .replace(/^[,.\s]+/, '')
+    .replace(/[,;:\s]+$/, '')
     .replace(/\s+/g, ' ')
     .trim();
 }
@@ -298,8 +300,15 @@ function trimAudioBufferSilence(ctx, buffer, threshold = 0.004) {
   const trimmedLen = eIdx - sIdx;
   if (trimmedLen <= 0 || trimmedLen >= buffer.length * 0.96) return buffer;
   const out = ctx.createBuffer(buffer.numberOfChannels, trimmedLen, sr);
+  const fadeSamples = Math.min(Math.floor(sr * 0.004), Math.floor(trimmedLen / 4));
   for (let c = 0; c < buffer.numberOfChannels; c++) {
-    out.getChannelData(c).set(buffer.getChannelData(c).subarray(sIdx, eIdx));
+    const dest = out.getChannelData(c);
+    dest.set(buffer.getChannelData(c).subarray(sIdx, eIdx));
+    for (let i = 0; i < fadeSamples; i++) {
+      const g = i / fadeSamples;
+      dest[i] *= g;
+      dest[trimmedLen - 1 - i] *= g;
+    }
   }
   return out;
 }
@@ -743,7 +752,7 @@ export function useLiveMode({
             ko: 'ko-KR',
             zh: 'zh-CN'
           };
-          const steadyText = normalizeForSteadyProsody(text);
+          const steadyText = normalizeForSteadyProsody(text, lang);
           const u = new SpeechSynthesisUtterance(steadyText);
           u.lang = localeMap[lang] || 'en-IN';
           u.rate = 1.0;
@@ -915,7 +924,7 @@ export function useLiveMode({
   const speakAIResponse = useCallback(
     async (text, signal = null, hintLang = null) => {
       if (!isLiveActiveRef.current) return;
-      const cleanText = normalizeForSteadyProsody(text);
+      const cleanText = normalizeForSteadyProsody(text, hintLang);
       if (!cleanText) {
         resumeIdleListening();
         return;
@@ -924,7 +933,7 @@ export function useLiveMode({
       const baseLang = hintLang || sessionLangRef.current || currentLanguageRef.current || 'en';
       const voice = resolveTtsVoice(cleanText, baseLang);
       const resolvedLang = voice.lang;
-      const chunks = splitSpeechChunks(cleanText).map((ch) => normalizeForSteadyProsody(ch)).filter(Boolean);
+      const chunks = splitSpeechChunks(cleanText).map((ch) => normalizeForSteadyProsody(ch, resolvedLang)).filter(Boolean);
       if (chunks.length === 0) {
         resumeIdleListening();
         return;
@@ -1097,7 +1106,7 @@ export function useLiveMode({
       }
 
       function emit(seg, isFinalFlush = false) {
-        const clean = normalizeForSteadyProsody(seg);
+        const clean = normalizeForSteadyProsody(seg, hintLang);
         if (!clean || dead()) return;
         const spokenKey = clean.toLowerCase().replace(/\s+/g, ' ');
         if (spoken.has(spokenKey)) return;
@@ -1150,36 +1159,41 @@ export function useLiveMode({
         });
       }
 
-      // Balanced chunk windows: prevents tiny 2-word slow-drag chunks & oversized fast-rushed chunks
+      // Balanced UTF-16 chunk windows: keeps Telugu syllables intact without tiny isolated trailing words
       function drain(final) {
         while (!dead()) {
-          const minSent = count === 0 ? 24 : 38;
+          const minSent = count === 0 ? 32 : 52;
           const re = /[.!?\u0964]+["')\]]*(?=\s)/g;
           let m;
           let cut = -1;
           while ((m = re.exec(buf))) {
-            const end = m.index + m[0].length;
+            const matchText = m[0];
+            // Never split mid-ellipsis ("...") or after abbreviations / numbered prefixes ("1.", "Dr.")
+            if (/^\.{2,}/.test(matchText)) continue;
+            const prefix = buf.slice(Math.max(0, m.index - 6), m.index + 1);
+            if (/(?:\b(?:Dr|Mr|Mrs|Ms|Rs)|\d)\.$/i.test(prefix)) continue;
+            const end = m.index + matchText.length;
             if (end >= minSent) {
               cut = end;
               break;
             }
           }
-          const minClause = count === 0 ? 52 : 105;
+          const minClause = count === 0 ? 75 : 135;
           if (cut < 0 && !final && buf.length >= minClause) {
             const clauseRe = /[,;\u2014\u2013]+(?=\s)/g;
             let cm;
             while ((cm = clauseRe.exec(buf))) {
               const cEnd = cm.index + cm[0].length;
-              if (cEnd >= (count === 0 ? 28 : 38)) {
+              if (cEnd >= (count === 0 ? 38 : 55)) {
                 cut = cEnd;
                 break;
               }
             }
           }
-          const maxBeforeSpace = count === 0 ? 78 : 130;
+          const maxBeforeSpace = count === 0 ? 115 : 175;
           if (cut < 0 && !final && buf.length >= maxBeforeSpace) {
             const sp = buf.lastIndexOf(' ', maxBeforeSpace);
-            if (sp >= (count === 0 ? 36 : 64)) cut = sp;
+            if (sp >= (count === 0 ? 48 : 80)) cut = sp;
           }
           if (cut < 0) break;
           emit(buf.slice(0, cut), false);
@@ -1219,7 +1233,7 @@ export function useLiveMode({
           if (dead()) return;
           if (!scheduled || !lastSource) {
             const orderedItems = fetchedByIndex.filter(Boolean);
-            const cleanFull = normalizeForSteadyProsody(fullText);
+            const cleanFull = normalizeForSteadyProsody(fullText, hintLang);
             if (orderedItems.length > 0) {
               await playAudioBuffersSequentialWithElement(orderedItems, cleanFull, signal);
               return;
@@ -1341,7 +1355,7 @@ export function useLiveMode({
           unlinkStream();
         }
 
-        aiText = cleanTeluguOutput(aiText, 'live');
+        aiText = cleanTeluguOutput(aiText, 'live', resolvedTurnLang);
         let streamed = Boolean(aiText) && !activeSpeaker.didMismatch();
         if (streamed) {
           activeSpeaker.end();
@@ -1377,7 +1391,7 @@ export function useLiveMode({
               (d) => retrySpeaker.push(d),
               retryPrompt
             );
-            aiText = cleanTeluguOutput(retried, 'live');
+            aiText = cleanTeluguOutput(retried, 'live', resolvedTurnLang);
             if (aiText) {
               retrySpeaker.end();
               activeSpeaker = retrySpeaker;
@@ -1439,7 +1453,7 @@ export function useLiveMode({
             retryPrompt
           ).catch(() => '');
           if (retried && !isLiveReplyLanguageMismatch(retried, resolvedTurnLang)) {
-            aiText = cleanTeluguOutput(retried, 'live');
+            aiText = cleanTeluguOutput(retried, 'live', resolvedTurnLang);
           }
         }
 
@@ -1467,7 +1481,7 @@ export function useLiveMode({
         console.log(`[Live] STT+LLM total before TTS: ${(performance.now() - roundTripT0).toFixed(0)}ms`);
 
         if (streamed) {
-          updateLiveDisplay('speaking', 'SPEAKING', `"${normalizeForSteadyProsody(aiText)}"`);
+          updateLiveDisplay('speaking', 'SPEAKING', `"${normalizeForSteadyProsody(aiText, resolvedTurnLang)}"`);
           await activeSpeaker.finish(aiText);
         } else {
           await speakAIResponse(aiText, signal, resolvedTurnLang);
