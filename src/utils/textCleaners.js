@@ -89,20 +89,20 @@ export function stripStageDirections(text) {
 export function detectVoiceMoodProfile(text = '') {
   const t = String(text || '');
   if (
-    /(?:అయ్యో|బాధ|కష్టం|టెన్షన్|సారీ|ప్రశాంతంగా|కంగారు\s*పడకండి|డల్|ఒంటరి|అలసి|భయం|నొప్పి|ఏడుపు|\bsorry\b|\bheavy\b|\btake a (?:quiet|slow) breath\b|\bsad\b|\bstress(?:ed)?\b|\bworried\b|\bhurt\b|\btired\b|\blonely\b|\bcalm\b)/iu.test(
+    /(?:అయ్యో|అవునా,\s*కొంచెం\s*కష్టం|కష్టంగానే|బాధ|కష్టం|టెన్షన్|సారీ|ప్రశాంతంగా|కంగారు\s*పడకండి|డల్|ఒంటరి|అలసి|భయం|నొప్పి|ఏడుపు|\bsorry\b|\bheavy\b|\btake a (?:quiet|slow) breath\b|\bsad\b|\bstress(?:ed)?\b|\bworried\b|\bhurt\b|\btired\b|\blonely\b|\bcalm\b|\btough\b)/iu.test(
       t
     )
   ) {
-    return { mood: 'sad', pace: 0.95, temperature: 0.55 };
+    return { mood: 'sad', pace: 0.96, temperature: 0.58 };
   }
   if (
-    /(?:హహ|హహహ|కంగ్రాట్స్|సూపర్|భలే|హ్యాపీ|మజా|అదిరి|సంతోషం|గ్రేట్|వావ్|ఫుల్ చిల్|\bhaha\b|\bawesome\b|\bcongrats\b|\bcongratulations\b|\bnice one\b|\bamazing\b|\bcelebrat|\bexcited\b|\bhappy\b|\byay\b)/iu.test(
+    /(?:హహ|హహహ|అవునా,\s*సూపర్|కంగ్రాట్స్|సూపర్|భలే|హ్యాపీ|మజా|అదిరి|సంతోషం|గ్రేట్|వావ్|ఫుల్ చిల్|\bhaha\b|\bawesome\b|\bcongrats\b|\bcongratulations\b|\bnice one\b|\bamazing\b|\bcelebrat|\bexcited\b|\bhappy\b|\byay\b|\bgreat\b)/iu.test(
       t
     )
   ) {
-    return { mood: 'happy', pace: 1.04, temperature: 0.76 };
+    return { mood: 'happy', pace: 1.08, temperature: 0.8 };
   }
-  return { mood: 'normal', pace: 1.0, temperature: 0.35 };
+  return { mood: 'normal', pace: 1.05, temperature: 0.42 };
 }
 
 export function cleanTeluguOutput(text, mode = 'chat', langHint = null) {
