@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { SYSTEM_PROMPT } from '../config/prompts';
+import { buildChatSystemPrompt } from '../config/prompts';
 import { continueChatCompletion, sendChatCompletion } from '../services/chatApi';
 import { trackAnalyticsEvent } from '../services/analytics';
 import { detectLanguage, getLangDirective } from '../utils/language';
@@ -308,19 +308,16 @@ export function useChatSession({ showErrorToast, ensurePlaybackUnlocked }) {
         const complexity = classifyPromptComplexity(text);
         const isDeep = complexity.isDeep;
         const isHowTo = complexity.isHowTo;
-        const deepNotes = [];
-        if (isDeep) {
-          deepNotes.push(
-            `[CRITICAL LOGIC & PUZZLE CHECK]\n1. Re-read every premise literally for wordplay, trick constraints, or impossible setups.\n2. Test your answer against every condition before writing it.\n3. Verify all arithmetic and state uncertainty if any fact is unverified.`
-          );
-        }
-        if (isHowTo) {
-          deepNotes.push(
-            `[HOW-TO & INTERACTIVE RECIPE COACH]\n1. For recipes: unless the user explicitly asks for the full recipe at once, list the needed ingredients first, then give ONLY Step 1 (e.g., wash & soak basmati rice 30 mins) and ask them to reply once done so you can start the next step together.\n2. When they reply ("done", "nanpettina", "next"), give ONLY the next chronological step cleanly with realistic quantities and low/medium/high flame.\n3. Never mix Telugu+English letters inside one word or print literal placeholder labels like "Bold Lead-in".`
-          );
-        }
-        const deepGuard = deepNotes.length ? `\n\n${deepNotes.join('\n\n')}` : '';
-        const combinedSystem = `${SYSTEM_PROMPT}\n\n${getLangDirective(currentLanguageRef.current)}${deepGuard}`;
+        const explicitTenglish =
+          currentLanguageRef.current === 'te' &&
+          /\b(?:tenglish|english\s+letters?|roman\s+telugu|latin\s+script)\b/i.test(text);
+        const combinedSystem = buildChatSystemPrompt({
+          lang: currentLanguageRef.current,
+          langDirective: getLangDirective(currentLanguageRef.current, 'chat'),
+          isDeep,
+          isHowTo,
+          explicitTenglish
+        });
 
         const data = await sendChatCompletion({
           messages: conversationHistoryRef.current.slice(-6),

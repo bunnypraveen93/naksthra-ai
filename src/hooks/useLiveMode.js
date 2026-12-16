@@ -1307,7 +1307,7 @@ export function useLiveMode({
         resolvedTurnLang,
         previousTurnLang,
         targetLangName,
-        langDirective: getLangDirective(resolvedTurnLang)
+        langDirective: getLangDirective(resolvedTurnLang, 'live')
       });
       const turnHistory =
         resolvedTurnLang !== previousTurnLang
@@ -1374,7 +1374,8 @@ export function useLiveMode({
 
         if (!streamed && activeSpeaker.didMismatch() && !(signal && signal.aborted)) {
           const retryPrompt = `CRITICAL: Reply ONLY in ${targetLangName} (${getLangDirective(
-            resolvedTurnLang
+            resolvedTurnLang,
+            'live'
           )}). Output 1-2 warm spoken sentences with zero markdown.`;
           const retrySpeaker = createLiveSpeaker(signal, resolvedTurnLang, null);
           try {
@@ -1438,7 +1439,8 @@ export function useLiveMode({
         }
         if (aiText && !streamed && isLiveReplyLanguageMismatch(aiText, resolvedTurnLang) && !(signal && signal.aborted)) {
           const retryPrompt = `CRITICAL: Reply ONLY in ${targetLangName} (${getLangDirective(
-            resolvedTurnLang
+            resolvedTurnLang,
+            'live'
           )}). Output 1-2 warm spoken sentences with zero markdown.`;
           const retried = await callLiveChatModel(
             'openai/gpt-oss-120b',

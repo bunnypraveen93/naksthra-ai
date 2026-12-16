@@ -588,8 +588,29 @@ export function updateSessionLanguage(
   };
 }
 
-export function getLangDirective(lang) {
-  const map = {
+export function getLangDirective(lang, mode = 'chat') {
+  const isLive = mode === 'live';
+  const liveMap = {
+    en: 'Reply 100% in natural, fluent spoken Indian English. Do not switch to another language unless explicitly asked.',
+    hi: 'Reply in natural conversational spoken Hindi (Devanagari script) with zero markdown.',
+    mr: 'Reply in natural conversational spoken Marathi (Devanagari script) with zero markdown.',
+    ta: 'Reply in natural conversational spoken Tamil with zero markdown.',
+    ml: 'Reply in natural conversational spoken Malayalam with zero markdown.',
+    kn: 'Reply in natural conversational spoken Kannada with zero markdown.',
+    bn: 'Reply in natural conversational spoken Bengali with zero markdown.',
+    gu: 'Reply in natural conversational spoken Gujarati with zero markdown.',
+    pa: 'Reply in natural conversational spoken Punjabi with zero markdown.',
+    or: 'Reply in natural conversational spoken Odia with zero markdown.',
+    te: 'Reply strictly in fluent everyday spoken Telugu script (తెలుగు లిపి) ONLY, writing modern English loanwords in clean Telugu script with zero Latin characters. Never switch languages unless explicitly asked.',
+    es: 'Reply in natural conversational spoken Spanish.',
+    fr: 'Reply in natural conversational spoken French.',
+    de: 'Reply in natural conversational spoken German.',
+    ar: 'Reply in natural conversational spoken Arabic.',
+    ja: 'Reply in natural conversational spoken Japanese.',
+    ko: 'Reply in natural conversational spoken Korean.',
+    zh: 'Reply in natural conversational spoken Chinese.'
+  };
+  const chatMap = {
     en: 'Reply 100% in natural, fluent English. Do not switch to another language unless explicitly asked.',
     hi: 'Reply in natural conversational Hindi (Devanagari script). Do not switch languages unless explicitly asked.',
     mr: 'Reply in natural conversational Marathi (Devanagari script).',
@@ -600,7 +621,7 @@ export function getLangDirective(lang) {
     gu: 'Reply in natural conversational Gujarati.',
     pa: 'Reply in natural conversational Punjabi.',
     or: 'Reply in natural conversational Odia.',
-    te: 'Reply in fluent, natural spoken Telugu (తెలుగు లిపి). Do not switch to English or another language unless explicitly asked.',
+    te: 'Reply in fluent, natural everyday Telugu (తెలుగు లిపి) unless the user explicitly asks for Tenglish/Roman script. Do not switch to another language unless explicitly asked.',
     es: 'Reply in natural conversational Spanish.',
     fr: 'Reply in natural conversational French.',
     de: 'Reply in natural conversational German.',
@@ -609,10 +630,11 @@ export function getLangDirective(lang) {
     ko: 'Reply in natural conversational Korean.',
     zh: 'Reply in natural conversational Chinese.'
   };
-  return (
-    'CRITICAL LANGUAGE DIRECTIVE: ' +
-    (map[lang] || "Reply naturally in the exact language of the user's latest message.")
-  );
+  const activeMap = isLive ? liveMap : chatMap;
+  const fallback = isLive
+    ? "Reply naturally in crisp spoken sentences matching the exact language of the user's latest message."
+    : "Reply naturally in the exact language of the user's latest message.";
+  return 'CRITICAL LANGUAGE DIRECTIVE: ' + (activeMap[lang] || fallback);
 }
 
 export function isLiveReplyLanguageMismatch(replyText, targetLang) {

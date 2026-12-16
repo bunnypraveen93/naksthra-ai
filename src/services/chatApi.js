@@ -1,5 +1,5 @@
 import { API_ENDPOINTS } from '../config/endpoints';
-import { SYSTEM_PROMPT } from '../config/prompts';
+import { buildChatSystemPrompt } from '../config/prompts';
 import { getLangDirective } from '../utils/language';
 import { cleanTeluguOutput } from '../utils/textCleaners';
 import { getClientMeta } from './analytics';
@@ -58,7 +58,10 @@ export async function continueChatCompletion({
   const cleanHistory = (Array.isArray(historySlice) ? historySlice : []).filter((m) => m && m.role !== 'system');
   const systemPrompt =
     combinedSystem ||
-    (currentLanguage ? `${SYSTEM_PROMPT}\n\n${getLangDirective(currentLanguage)}` : SYSTEM_PROMPT);
+    buildChatSystemPrompt({
+      lang: currentLanguage || 'en',
+      langDirective: currentLanguage ? getLangDirective(currentLanguage, 'chat') : ''
+    });
 
   const res = await fetch(API_ENDPOINTS.GROQ_CHAT, {
     method: 'POST',
