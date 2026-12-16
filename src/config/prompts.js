@@ -376,7 +376,7 @@ export function buildLiveSystemPrompt({ resolvedTurnLang, previousTurnLang, targ
     '',
     'VOICE PACING & SPOKEN STYLE:',
     `- EMOTION: ${moodGuide}`,
-    '- STEADY VOICE SPEED: Reply in 1 to 2 balanced complete sentences (14 to 28 words total) with clean commas and periods. ZERO "..." ellipses, dashes, repeated vowels, bracketed tags like [laughs], digits/abbreviations, markdown, or emojis.'
+    '- STEADY VOICE SPEED: Reply in 1 to 2 balanced complete sentences (14 to 28 words total) with clean commas and periods. ZERO "..." ellipses, dashes, repeated vowels, stage tags like [laughs], [sighs], or *softly*, digits/abbreviations, markdown, or emojis.'
   ];
 
   if (resolvedTurnLang === 'te') {

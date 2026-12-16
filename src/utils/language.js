@@ -713,15 +713,13 @@ export function resolveTtsVoice(txt, hintLang) {
 
   const regional = REGIONAL_TTS_LANGS.includes(lang);
   const useEl = GLOBAL_LANGS.includes(lang);
-  // Telugu uses bulbul:v3 ('pooja') because bulbul:v4-flash stretches final Telugu vowels
+  // Telugu uses bulbul:v3 ('kavitha') because bulbul:v4-flash stretches final Telugu vowels
   const useV3 = regional || lang === 'te';
-  const speaker = regional
+  const speaker = (regional || lang === 'te')
     ? 'kavitha'
-    : lang === 'te'
-      ? 'pooja'
-      : lang === 'hi'
-        ? 'kavya_hi_conversational'
-        : 'simran_en_conversation';
+    : lang === 'hi'
+      ? 'kavya_hi_conversational'
+      : 'simran_en_conversation';
 
   return {
     lang,

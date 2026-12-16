@@ -79,6 +79,32 @@ const LIVE_TELUGU_LOANWORDS = [
   [/\bmovie\b/gi, 'మూవీ']
 ];
 
+export function stripStageDirections(text) {
+  return String(text || '')
+    .replace(/\[(?:laughs?|sighs?|chuckles?|smiles?|giggles?|pauses?|whispers?|softly|gently|clears\s+throat)[^\]]*\]/gi, ' ')
+    .replace(/\((?:laughs?|sighs?|chuckles?|smiles?|giggles?|pauses?|whispers?|softly|gently)\)/gi, ' ')
+    .replace(/\*(?:laughs?|sighs?|chuckles?|smiles?|giggles?|softly|gently|whispers?)\*/gi, ' ');
+}
+
+export function detectVoiceMoodProfile(text = '') {
+  const t = String(text || '');
+  if (
+    /(?:అయ్యో|బాధ|కష్టం|టెన్షన్|సారీ|ప్రశాంతంగా|కంగారు\s*పడకండి|డల్|ఒంటరి|అలసి|భయం|నొప్పి|ఏడుపు|\bsorry\b|\bheavy\b|\btake a (?:quiet|slow) breath\b|\bsad\b|\bstress(?:ed)?\b|\bworried\b|\bhurt\b|\btired\b|\blonely\b|\bcalm\b)/iu.test(
+      t
+    )
+  ) {
+    return { mood: 'sad', pace: 0.95, temperature: 0.55 };
+  }
+  if (
+    /(?:హహ|హహహ|కంగ్రాట్స్|సూపర్|భలే|హ్యాపీ|మజా|అదిరి|సంతోషం|గ్రేట్|వావ్|ఫుల్ చిల్|\bhaha\b|\bawesome\b|\bcongrats\b|\bcongratulations\b|\bnice one\b|\bamazing\b|\bcelebrat|\bexcited\b|\bhappy\b|\byay\b)/iu.test(
+      t
+    )
+  ) {
+    return { mood: 'happy', pace: 1.04, temperature: 0.76 };
+  }
+  return { mood: 'normal', pace: 1.0, temperature: 0.35 };
+}
+
 export function cleanTeluguOutput(text, mode = 'chat', langHint = null) {
   if (!text || typeof text !== 'string') return text;
   return text
@@ -120,6 +146,7 @@ export function cleanTeluguOutput(text, mode = 'chat', langHint = null) {
       t = t.replace(/ప్రయత్నించండి/gu, 'ట్రై చేయండి');
       t = t.replace(/ప్రయత్నించు/gu, 'ట్రై చెయ్');
       if (mode === 'live') {
+        t = stripStageDirections(t);
         // Collapse stretched lowercase Latin vowels/letters (e.g. "biryaniiii" -> "biryani") before loanword mapping
         t = t.replace(/([a-z])\1{2,}/g, '$1');
         if (langHint === 'te' || /[\u0C00-\u0C7F]/.test(t)) {
@@ -156,7 +183,7 @@ export function cleanTeluguOutput(text, mode = 'chat', langHint = null) {
 }
 
 export function sanitizeForSpeech(text, langHint = null) {
-  let s = cleanTeluguOutput(text || '', 'live', langHint);
+  let s = cleanTeluguOutput(stripStageDirections(text || ''), 'live', langHint);
   if (!s) return '';
   const isTeluguText = langHint === 'te' || /[\u0C00-\u0C7F]/.test(s);
   s = s

@@ -1,5 +1,6 @@
 import { API_ENDPOINTS } from '../config/endpoints';
 import { base64ToArrayBuffer } from '../utils/audioWav';
+import { detectVoiceMoodProfile } from '../utils/textCleaners';
 
 const SARVAM_COOLDOWN_MS = 2 * 60 * 1000;
 const SARVAM_TIMEOUT_COOLDOWN_MS = 25 * 1000;
@@ -486,23 +487,21 @@ export async function fetchTtsChunkAudio(
     if (!bypassCooldown && Date.now() < sarvamTtsCooldownUntil) {
       throw new Error('Sarvam TTS cooldown');
     }
-    const isTelugu = safeLang.toLowerCase().startsWith('te');
+    const mood = detectVoiceMoodProfile(cleanText);
     const body = {
       text: cleanText,
       target_language_code: safeLang,
       model: sarvamModel,
       speaker,
-      // Avoid exact 1.0 for Telugu so worker mood-pace never drops chunks to 0.93
-      pace: isTelugu ? 1.04 : 1.0,
+      pace: mood.pace,
       enable_preprocessing: true,
       speech_sample_rate: 24000,
       output_audio_codec: 'mp3'
     };
     if (sarvamModel === 'bulbul:v3') {
-      // Lower temperature stabilizes terminal Telugu vowel cadence without stretching
-      body.temperature = isTelugu ? 0.25 : 0.45;
+      body.temperature = mood.temperature;
     } else if (sarvamModel === 'bulbul:v4-flash') {
-      body.temperature = 0.45;
+      body.temperature = mood.mood === 'normal' ? 0.45 : mood.temperature;
     } else {
       body.pitch = 0.0;
       body.loudness = 1.0;
